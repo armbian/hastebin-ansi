@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/rs/zerolog"
@@ -188,68 +191,200 @@ func TestHandlePost_StorageFailure(t *testing.T) {
 	require.Empty(t, store.data)
 }
 
-func BenchmarkHandlePost(b *testing.B) {
-	handler := setupHandler()
-	router := chi.NewRouter()
-	handler.RegisterRoutes(router)
+type expiringStorage struct {
+	mockStorage
+	ttl    time.Duration
+	ttlErr error
+}
 
-	// Disable logging for benchmark
-	log.Logger = log.Level(zerolog.Disabled)
+func (s *expiringStorage) SetWithDeleteAfter(key, value string, ttl time.Duration) error {
+	if s.ttlErr != nil {
+		return s.ttlErr
+	}
+	s.ttl = ttl
+	return s.Set(key, value, false)
+}
 
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		sendRequest(router, http.MethodPost, "/documents", bytes.NewBufferString("benchmark content"))
+func TestCreateDocumentDeleteAfter(t *testing.T) {
+	for _, route := range []struct{ name, method, path string }{
+		{"paste", http.MethodPost, "/documents"},
+		{"log", http.MethodPut, "/log"},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			for _, tc := range []struct {
+				name, ttl                          string
+				enabled, supported, storageFailure bool
+				status                             int
+			}{
+				{name: "permanent", ttl: "never", status: 200},
+				{name: "absent", status: 200},
+				{name: "temporary", ttl: "10m", enabled: true, supported: true, status: 200},
+				{name: "maximum", ttl: "720h", enabled: true, supported: true, status: 200},
+				{name: "disabled", ttl: "10m", status: 403},
+				{name: "invalid", ttl: "tomorrow", enabled: true, supported: true, status: 400},
+				{name: "negative", ttl: "-1h", enabled: true, supported: true, status: 400},
+				{name: "zero", ttl: "0s", enabled: true, supported: true, status: 400},
+				{name: "too long", ttl: "721h", enabled: true, supported: true, status: 400},
+				{name: "unsupported", ttl: "10m", enabled: true, status: 500},
+				{name: "storage error", ttl: "10m", enabled: true, supported: true, storageFailure: true, status: 500},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					h := setupHandler()
+					h.DeleteAfterEnabled = tc.enabled
+					store := &expiringStorage{mockStorage: mockStorage{data: map[string]string{}}}
+					if tc.storageFailure {
+						store.ttlErr = errors.New("write failed")
+					}
+					if tc.supported {
+						h.Store = store
+					}
+					router := chi.NewRouter()
+					h.RegisterRoutes(router)
+					req := httptest.NewRequest(route.method, route.path, strings.NewReader("payload"))
+					if tc.ttl != "" {
+						req.Header.Set("X-Delete-After", tc.ttl)
+					}
+					rec := httptest.NewRecorder()
+					before := time.Now()
+					router.ServeHTTP(rec, req)
+					require.Equal(t, tc.status, rec.Code)
+					if tc.status != 200 {
+						_, getErr := h.Store.Get("test123", false)
+						require.Error(t, getErr)
+						var body map[string]string
+						require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+						require.NotEmpty(t, body["message"])
+						return
+					}
+					if tc.supported {
+						require.Equal(t, "payload", store.data["test123"])
+						ttl, err := time.ParseDuration(tc.ttl)
+						require.NoError(t, err)
+						require.Equal(t, ttl, store.ttl)
+						if route.path == "/documents" {
+							var body struct {
+								ExpiresAt time.Time `json:"expires_at"`
+							}
+							require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+							require.False(t, body.ExpiresAt.Before(before.Add(ttl)))
+							require.False(t, body.ExpiresAt.After(time.Now().Add(ttl)))
+						}
+					} else if route.path == "/documents" {
+						require.NotContains(t, rec.Body.String(), "expires_at")
+					}
+				})
+			}
+		})
 	}
 }
 
-func BenchmarkHandleGet(b *testing.B) {
-	handler := setupHandler()
-	router := chi.NewRouter()
-	handler.RegisterRoutes(router)
-
-	// Disable logging for benchmark
-	log.Logger = log.Level(zerolog.Disabled)
-
-	// Add document
-	handler.Store.Set("test123", "benchmark data", false)
-
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		sendRequest(router, http.MethodGet, "/documents/test123", nil)
+func TestDocumentReadWithExtensionAndHead(t *testing.T) {
+	for _, route := range []string{"/documents/test123.yaml", "/raw/test123.yaml"} {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			t.Run(method+route, func(t *testing.T) {
+				h := setupHandler()
+				require.NoError(t, h.Store.Set("test123", "hello <world>\n", false))
+				router := chi.NewRouter()
+				h.RegisterRoutes(router)
+				rec := sendRequest(router, method, route, nil)
+				require.Equal(t, 200, rec.Code)
+				if method == http.MethodHead {
+					require.Empty(t, rec.Body.String())
+				} else if strings.HasPrefix(route, "/raw/") {
+					require.Equal(t, "hello <world>\n", rec.Body.String())
+				} else {
+					var body map[string]string
+					require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+					require.Equal(t, "hello <world>\n", body["data"])
+				}
+			})
+		}
 	}
 }
 
-func BenchmarkHandlePutLog(b *testing.B) {
-	handler := setupHandler()
-	router := chi.NewRouter()
-	handler.RegisterRoutes(router)
+func TestCreateDocumentMultipartAndBodyErrors(t *testing.T) {
+	for _, route := range []string{"/documents", "/log"} {
+		t.Run(route, func(t *testing.T) {
+			h := setupHandler()
+			router := chi.NewRouter()
+			h.RegisterRoutes(router)
+			var body bytes.Buffer
+			writer := multipart.NewWriter(&body)
+			require.NoError(t, writer.WriteField("data", "multipart payload"))
+			require.NoError(t, writer.Close())
+			req := httptest.NewRequest(http.MethodPost, route, &body)
+			req.Header.Set("Content-Type", writer.FormDataContentType())
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			require.Equal(t, 200, rec.Code)
+			got, err := h.Store.Get("test123", false)
+			require.NoError(t, err)
+			require.Equal(t, "multipart payload", got)
 
-	// Disable logging for benchmark
-	log.Logger = log.Level(zerolog.Disabled)
+			req = httptest.NewRequest(http.MethodPost, route, strings.NewReader("incomplete"))
+			req.Header.Set("Content-Type", "multipart/form-data; boundary=missing")
+			rec = httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			require.Equal(t, 500, rec.Code)
 
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		sendRequest(router, http.MethodPut, "/log", bytes.NewBufferString("benchmark log entry"))
+			req = httptest.NewRequest(http.MethodPost, route, nil)
+			req.Body = io.NopCloser(errorReader{})
+			rec = httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			require.Equal(t, 500, rec.Code)
+		})
 	}
 }
 
-func BenchmarkHandleRawGet(b *testing.B) {
-	handler := setupHandler()
+type errorReader struct{}
+
+func (errorReader) Read([]byte) (int, error) { return 0, errors.New("broken stream") }
+
+func TestDefaultRequestBodyLimit(t *testing.T) {
+	h := setupHandler()
+	h.MaxLength = 0
 	router := chi.NewRouter()
-	handler.RegisterRoutes(router)
+	h.RegisterRoutes(router)
+	rec := sendRequest(router, http.MethodPost, "/documents", strings.NewReader(strings.Repeat("x", (10<<20)+1)))
+	require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+	_, err := h.Store.Get("test123", false)
+	require.Error(t, err, "an oversized body must not be stored")
+}
 
-	// Disable logging for benchmark
-	log.Logger = log.Level(zerolog.Disabled)
+func BenchmarkDocumentRoutes(b *testing.B) {
+	originalLogger := log.Logger
+	log.Logger = log.Logger.Level(zerolog.Disabled)
+	b.Cleanup(func() { log.Logger = originalLogger })
 
-	// Add document
-	handler.Store.Set("test123", "benchmark data", false)
-
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		sendRequest(router, http.MethodGet, "/raw/test123", nil)
+	for _, size := range []int{1024, 64 << 10, 4 << 20} {
+		for _, route := range []struct{ name, method, path string }{
+			{"create", http.MethodPost, "/documents"},
+			{"log", http.MethodPut, "/log"},
+			{"json", http.MethodGet, "/documents/test123"},
+			{"raw", http.MethodGet, "/raw/test123"},
+		} {
+			b.Run(fmt.Sprintf("%s/%d", route.name, size), func(b *testing.B) {
+				h := setupHandler()
+				h.MaxLength = size
+				payload := strings.Repeat("x", size)
+				if err := h.Store.Set("test123", payload, false); err != nil {
+					b.Fatal(err)
+				}
+				router := chi.NewRouter()
+				h.RegisterRoutes(router)
+				b.ReportAllocs()
+				b.SetBytes(int64(size))
+				for b.Loop() {
+					var body io.Reader
+					if route.method != http.MethodGet {
+						body = strings.NewReader(payload)
+					}
+					responseCode := sendRequest(router, route.method, route.path, body).Code
+					if responseCode != http.StatusOK {
+						b.Fatalf("status = %d", responseCode)
+					}
+				}
+			})
+		}
 	}
 }

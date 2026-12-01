@@ -21,7 +21,7 @@ import (
 
 var (
 	requestBodyBufferPool = sync.Pool{
-		New: func() any { return make([]byte, 32<<10) },
+		New: func() any { return new([32 << 10]byte) },
 	}
 
 	pasteCreated = promauto.NewCounter(prometheus.CounterOpts{
@@ -70,10 +70,7 @@ func (h *DocumentHandler) RegisterRoutes(r chi.Router) {
 // Handle retrieving a document
 func (h *DocumentHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	key := id
-	if idx := strings.IndexByte(id, '.'); idx >= 0 {
-		key = id[:idx]
-	}
+	key, _, _ := strings.Cut(id, ".")
 
 	data, err := h.Store.Get(key, false)
 
@@ -102,10 +99,7 @@ func (h *DocumentHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
 // Handle retrieving raw document
 func (h *DocumentHandler) HandleRawGet(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	key := id
-	if idx := strings.IndexByte(id, '.'); idx >= 0 {
-		key = id[:idx]
-	}
+	key, _, _ := strings.Cut(id, ".")
 
 	data, err := h.Store.Get(key, false)
 
@@ -125,91 +119,58 @@ func (h *DocumentHandler) HandleRawGet(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Handle adding a new document (POST)
+// HandlePost stores a paste and returns its key and optional deadline.
 func (h *DocumentHandler) HandlePost(w http.ResponseWriter, r *http.Request) {
-	var buffer strings.Builder
-	if err := h.readBody(w, r, &buffer); err != nil {
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
-			http.Error(w, `{"message": "Document exceeds maximum length."}`, http.StatusRequestEntityTooLarge)
-			return
-		}
-		http.Error(w, `{"message": "Error reading request body."}`, http.StatusInternalServerError)
+	key, expiresAt, ok := h.createDocument(w, r)
+	if !ok {
 		return
 	}
-
-	if h.MaxLength > 0 && buffer.Len() > h.MaxLength {
-		log.Info().Str("key", "").Msg("Document exceeds max length")
-		http.Error(w, `{"message": "Document exceeds maximum length."}`, http.StatusBadRequest)
-		return
-	}
-
-	key := h.KeyGenerator.Generate(h.KeyLength)
-	expiresAt, err := h.storeDocument(key, buffer.String(), r.Header.Get("X-Delete-After"))
-	if err != nil {
-		if errors.Is(err, errInvalidDeleteAfter) {
-			http.Error(w, `{"message": "Invalid delete-after value."}`, http.StatusBadRequest)
-			return
-		}
-		if errors.Is(err, errDeleteAfterDisabled) {
-			http.Error(w, `{"message": "Delete-after is disabled."}`, http.StatusForbidden)
-			return
-		}
-		log.Error().Err(err).Str("key", key).Msg("Failed to store document")
-		http.Error(w, `{"message": "Error storing document."}`, http.StatusInternalServerError)
-		return
-	}
-
-	log.Info().Str("key", key).Msg("Added document")
-
-	pasteCreated.Inc()
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(struct {
 		Key       string     `json:"key"`
 		ExpiresAt *time.Time `json:"expires_at,omitempty"`
-	}{
-		Key: key, ExpiresAt: expiresAt,
-	})
+	}{Key: key, ExpiresAt: expiresAt})
 }
 
-// Handle PUT request that returns a direct link
+// HandlePutLog stores a paste and returns a direct link.
 func (h *DocumentHandler) HandlePutLog(w http.ResponseWriter, r *http.Request) {
-	var buffer strings.Builder
-	if err := h.readBody(w, r, &buffer); err != nil {
+	key, _, ok := h.createDocument(w, r)
+	if !ok {
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain")
+	fmt.Fprintf(w, "\nhttps://%s/%s\n\n", r.Host, key)
+}
+
+func (h *DocumentHandler) createDocument(w http.ResponseWriter, r *http.Request) (string, *time.Time, bool) {
+	var body strings.Builder
+	if err := h.readBody(w, r, &body); err != nil {
 		var maxBytesErr *http.MaxBytesError
 		if errors.As(err, &maxBytesErr) {
 			http.Error(w, `{"message": "Document exceeds maximum length."}`, http.StatusRequestEntityTooLarge)
-			return
+		} else {
+			log.Error().Err(err).Msg("Failed to read request body")
+			http.Error(w, `{"message": "Error reading request body."}`, http.StatusInternalServerError)
 		}
-		http.Error(w, `{"message": "Error reading request body."}`, http.StatusInternalServerError)
-		return
+		return "", nil, false
 	}
-
-	if h.MaxLength > 0 && buffer.Len() > h.MaxLength {
-		log.Info().Str("key", "").Msg("Document exceeds max length")
-		http.Error(w, `{"message": "Document exceeds maximum length."}`, http.StatusBadRequest)
-		return
-	}
-
 	key := h.KeyGenerator.Generate(h.KeyLength)
-	_, err := h.storeDocument(key, buffer.String(), r.Header.Get("X-Delete-After"))
+	expiresAt, err := h.storeDocument(key, body.String(), r.Header.Get("X-Delete-After"))
 	if err != nil {
-		if errors.Is(err, errInvalidDeleteAfter) {
+		switch {
+		case errors.Is(err, errInvalidDeleteAfter):
 			http.Error(w, `{"message": "Invalid delete-after value."}`, http.StatusBadRequest)
-			return
-		}
-		if errors.Is(err, errDeleteAfterDisabled) {
+		case errors.Is(err, errDeleteAfterDisabled):
 			http.Error(w, `{"message": "Delete-after is disabled."}`, http.StatusForbidden)
-			return
+		default:
+			log.Error().Err(err).Str("key", key).Msg("Failed to store document")
+			http.Error(w, `{"message": "Error storing document."}`, http.StatusInternalServerError)
 		}
-		log.Error().Err(err).Str("key", key).Msg("Failed to store document")
-		http.Error(w, `{"message": "Error storing document."}`, http.StatusInternalServerError)
-		return
+		return "", nil, false
 	}
-
-	log.Info().Str("key", key).Msg("Added document with log link")
-	w.Header().Set("Content-Type", "text/plain")
-	fmt.Fprintf(w, "\nhttps://%s/%s\n\n", r.Host, key)
+	pasteCreated.Inc()
+	log.Info().Str("key", key).Msg("Added document")
+	return key, expiresAt, true
 }
 
 var errInvalidDeleteAfter = errors.New("invalid delete-after")
@@ -246,21 +207,21 @@ func (h *DocumentHandler) readBody(w http.ResponseWriter, r *http.Request, buffe
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 
 	if strings.Contains(r.Header.Get("Content-Type"), "multipart/form-data") {
-		if err := r.ParseMultipartForm(1 << 20); err != nil {
+		err := r.ParseMultipartForm(1 << 20)
+		if r.MultipartForm != nil {
+			defer r.MultipartForm.RemoveAll()
+		}
+		if err != nil {
 			return err
 		}
 		if val, ok := r.Form["data"]; ok && len(val) > 0 {
 			buffer.WriteString(val[0])
 		}
-		if r.MultipartForm != nil {
-			defer r.MultipartForm.RemoveAll()
-		}
 	} else {
-		copyBuffer := requestBodyBufferPool.Get().([]byte)
+		copyBuffer := requestBodyBufferPool.Get().(*[32 << 10]byte)
 		defer requestBodyBufferPool.Put(copyBuffer)
-		_, err := io.CopyBuffer(buffer, r.Body, copyBuffer)
+		_, err := io.CopyBuffer(buffer, r.Body, copyBuffer[:])
 		if err != nil {
-			log.Error().Err(err).Msg("Error reading request body")
 			return err
 		}
 	}

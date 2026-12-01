@@ -35,35 +35,50 @@ func NewRedisStorage(host string, port int, username string, password string, ex
 
 var _ Storage = (*RedisStorage)(nil)
 
-func (s *RedisStorage) Set(key string, value string, skip_expiration bool) error {
-	ctx := context.Background() // TODO: Add timeout control
+// The marker has the same lifetime as its value and disappears with it.
+func redisExpiryMarker(key string) string { return key + ":fixed-expiration" }
 
+func (s *RedisStorage) Set(key, value string, skipExpiration bool) error {
 	expiry := s.expiration
-	if skip_expiration {
+	if skipExpiration {
 		expiry = 0
 	}
-
-	return s.client.Set(ctx, key, value, expiry).Err()
+	return s.set(key, value, expiry, skipExpiration)
 }
 
 func (s *RedisStorage) SetWithDeleteAfter(key, value string, deleteAfter time.Duration) error {
-	return s.client.Set(context.Background(), key, value, deleteAfter).Err()
+	return s.set(key, value, deleteAfter, true)
 }
 
-func (s *RedisStorage) Get(key string, skip_expiration bool) (string, error) {
-	ctx := context.Background() // TODO: Add timeout control
+func (s *RedisStorage) set(key, value string, expiry time.Duration, fixed bool) error {
+	ctx := context.Background()
+	_, err := s.client.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+		pipe.Set(ctx, key, value, expiry)
+		if fixed {
+			pipe.Set(ctx, redisExpiryMarker(key), "1", expiry)
+		} else {
+			pipe.Del(ctx, redisExpiryMarker(key))
+		}
+		return nil
+	})
+	return err
+}
 
-	res, err := s.client.Get(ctx, key).Result()
-	if err != nil {
-		return "", err
+// Read and refresh atomically, without touching fixed or explicitly permanent pastes.
+var redisRead = redis.NewScript(`
+local value = redis.call('GET', KEYS[1])
+if value and redis.call('EXISTS', KEYS[2]) == 0 then
+    redis.call('PEXPIRE', KEYS[1], ARGV[1])
+end
+return value
+`)
+
+func (s *RedisStorage) Get(key string, skipExpiration bool) (string, error) {
+	ctx := context.Background()
+	if skipExpiration || s.expiration <= 0 {
+		return s.client.Get(ctx, key).Result()
 	}
-
-	// Update expiration
-	if !skip_expiration {
-		s.client.Expire(ctx, key, s.expiration)
-	}
-
-	return res, nil
+	return redisRead.Run(ctx, s.client, []string{key, redisExpiryMarker(key)}, max(1, s.expiration.Milliseconds())).Text()
 }
 
 func (s *RedisStorage) Close() error {

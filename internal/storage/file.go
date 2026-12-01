@@ -6,18 +6,22 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/armbian/ansi-hastebin/internal/unsafeconv"
 	"github.com/klauspost/compress/zstd"
 )
 
+// Callers must finish writing a key before exposing it to readers and must not
+// overwrite a key or reuse it while cleanup is deleting it.
 type FileStorage struct {
 	path        string
 	compression string
@@ -25,8 +29,14 @@ type FileStorage struct {
 
 var _ Storage = (*FileStorage)(nil)
 
+// Encoders are borrowed exclusively; idle caches can be reclaimed by the GC.
+// DecodeAll supports concurrent calls and does not retain returned payloads.
+var fileZstdEncoders sync.Pool
+var fileZstdDecoder = sync.OnceValues(func() (*zstd.Decoder, error) { return zstd.NewReader(nil) })
+
 func md5Hex(input string) string {
 	sum := md5.Sum([]byte(input))
+
 	return hex.EncodeToString(sum[:])
 }
 
@@ -50,24 +60,36 @@ func (fs *FileStorage) set(key string, value string, deleteAfter time.Duration) 
 	dst := filepath.Join(fs.path, md5Hex(key))
 
 	var output []byte
-	var err error
 	var suffix string
 
 	switch fs.compression {
 	case "zstd":
 		suffix = ".zst"
-		var buf bytes.Buffer
-		w, _ := zstd.NewWriter(&buf)
-		w.Write(unsafeconv.UnsafeBytes(value))
-		w.Close()
-		output = buf.Bytes()
+
+		encoder, _ := fileZstdEncoders.Get().(*zstd.Encoder)
+		if encoder == nil {
+			var err error
+			encoder, err = zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1), zstd.WithZeroFrames(true))
+			if err != nil {
+				return err
+			}
+		}
+
+		output = encoder.EncodeAll(unsafeconv.UnsafeBytes(value), nil)
+		fileZstdEncoders.Put(encoder)
+
 	case "gzip":
 		suffix = ".gz"
+
 		var buf bytes.Buffer
 		w := gzip.NewWriter(&buf)
-		w.Write(unsafeconv.UnsafeBytes(value))
-		w.Close()
+		_, writeErr := w.Write(unsafeconv.UnsafeBytes(value))
+		if err := errors.Join(writeErr, w.Close()); err != nil {
+			return err
+		}
+
 		output = buf.Bytes()
+
 	default:
 		suffix = ""
 		output = unsafeconv.UnsafeBytes(value)
@@ -75,21 +97,7 @@ func (fs *FileStorage) set(key string, value string, deleteAfter time.Duration) 
 
 	dst += suffix
 
-	file, err := os.CreateTemp(fs.path, ".hastebin-*")
-	if err != nil {
-		return err
-	}
-	tempName := file.Name()
-	defer os.Remove(tempName)
-
-	if _, err = file.Write(output); err != nil {
-		file.Close()
-		return err
-	}
-	if err = file.Close(); err != nil {
-		return err
-	}
-	if err = os.Rename(tempName, dst); err != nil {
+	if err := os.WriteFile(dst, output, 0600); err != nil {
 		return err
 	}
 
@@ -107,38 +115,77 @@ func (fs *FileStorage) set(key string, value string, deleteAfter time.Duration) 
 		if err := os.Remove(metadataPath); err != nil && !os.IsNotExist(err) {
 			return err
 		}
+
 		return nil
 	}
+
 	return os.WriteFile(metadataPath, []byte(strconv.FormatInt(time.Now().Add(deleteAfter).Unix(), 10)), 0600)
 }
 
-func (fs *FileStorage) Get(key string, skip_expiration bool) (string, error) {
-	baseDst := filepath.Join(fs.path, md5Hex(key))
-	// According to requirements: if the file found first uncompressed use the uncompressed one.
-	if data, err := os.ReadFile(baseDst); err == nil {
-		return unsafeconv.UnsafeString(data), nil
+func expiredFile(path string) (bool, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read expiry: %w", err)
 	}
 
-	// Try zstd
-	if data, err := os.ReadFile(baseDst + ".zst"); err == nil {
-		r, _ := zstd.NewReader(bytes.NewReader(data))
-		defer r.Close()
-		decompressed, err := io.ReadAll(r)
-		if err == nil {
-			return unsafeconv.UnsafeString(decompressed), nil
+	deadline, err := strconv.ParseInt(string(data), 10, 64)
+	if err != nil {
+		return false, fmt.Errorf("parse expiry %s: %w", path, err)
+	}
+
+	return time.Now().Unix() >= deadline, nil
+}
+
+func (fs *FileStorage) Get(key string, _ bool) (string, error) {
+	base := filepath.Join(fs.path, md5Hex(key))
+
+	expired, err := expiredFile(base + ".expires")
+	if err != nil {
+		return "", err
+	}
+	if expired {
+		return "", os.ErrNotExist
+	}
+
+	// Preserve the legacy lookup order while surfacing I/O and decoding failures.
+	for _, suffix := range []string{"", ".zst", ".gz"} {
+		data, err := os.ReadFile(base + suffix)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
 		}
-	}
+		if err != nil {
+			return "", fmt.Errorf("read paste: %w", err)
+		}
 
-	// Try gzip
-	if data, err := os.ReadFile(baseDst + ".gz"); err == nil {
-		r, err := gzip.NewReader(bytes.NewReader(data))
-		if err == nil {
-			defer r.Close()
-			decompressed, err := io.ReadAll(r)
-			if err == nil {
-				return unsafeconv.UnsafeString(decompressed), nil
+		switch suffix {
+		case ".zst":
+			decoder, err := fileZstdDecoder()
+			if err != nil {
+				return "", fmt.Errorf("open zstd paste: %w", err)
+			}
+
+			data, err = decoder.DecodeAll(data, nil)
+			if err != nil {
+				return "", fmt.Errorf("decode zstd paste: %w", err)
+			}
+
+		case ".gz":
+			reader, err := gzip.NewReader(bytes.NewReader(data))
+			if err != nil {
+				return "", fmt.Errorf("open gzip paste: %w", err)
+			}
+			defer reader.Close()
+
+			data, err = io.ReadAll(reader)
+			if err != nil {
+				return "", fmt.Errorf("decode gzip paste: %w", err)
 			}
 		}
+
+		return unsafeconv.UnsafeString(data), nil
 	}
 
 	return "", os.ErrNotExist
@@ -153,39 +200,53 @@ func (fs *FileStorage) CleanupExpired() (int, error) {
 	if err != nil {
 		return 0, err
 	}
+
 	defer dir.Close()
 
 	removed := 0
+	var cleanupErr error
+
 	for {
 		names, readErr := dir.Readdirnames(512)
 		for _, name := range names {
 			if !strings.HasSuffix(name, ".expires") {
 				continue
 			}
-			base := filepath.Join(fs.path, strings.TrimSuffix(name, ".expires"))
-			data, err := os.ReadFile(filepath.Join(fs.path, name))
+
+			expired, err := expiredFile(filepath.Join(fs.path, name))
 			if err != nil {
-				return removed, err
-			}
-			expiresAt, err := strconv.ParseInt(string(data), 10, 64)
-			if err != nil {
-				return removed, err
-			}
-			if time.Now().Unix() < expiresAt {
+				cleanupErr = errors.Join(cleanupErr, err)
 				continue
 			}
-			for _, suffix := range []string{"", ".gz", ".zst", ".expires"} {
-				if err := os.Remove(base + suffix); err != nil && !os.IsNotExist(err) {
-					return removed, err
-				}
+			if !expired {
+				continue
 			}
+
+			base := filepath.Join(fs.path, strings.TrimSuffix(name, ".expires"))
+			if err := removeExpiredPaste(base); err != nil {
+				cleanupErr = errors.Join(cleanupErr, err)
+				continue
+			}
+
 			removed++
 		}
+
 		if readErr == io.EOF {
-			return removed, nil
+			return removed, cleanupErr
 		}
 		if readErr != nil {
-			return removed, readErr
+			return removed, errors.Join(cleanupErr, readErr)
 		}
 	}
+}
+
+func removeExpiredPaste(base string) error {
+	// Keep the expiry marker if any payload cannot be deleted.
+	for _, suffix := range []string{"", ".gz", ".zst", ".expires"} {
+		if err := os.Remove(base + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+
+	return nil
 }

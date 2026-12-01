@@ -1,3 +1,5 @@
+//go:build integration
+
 package storage
 
 import (
@@ -69,4 +71,17 @@ func TestPostgresStorage(t *testing.T) {
 	require.Empty(t, val)
 
 	require.NoError(t, store.Close())
+}
+
+func TestPostgresStorageNoExpiry(t *testing.T) {
+	host, port, cleanup := setupTestContainer(t)
+	t.Cleanup(cleanup)
+	store := NewPostgresStorage(host, port, "test", "test", "testdb", 0)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	require.NoError(t, store.Set("permanent", "content", false))
+	for range 2 {
+		value, err := store.Get("permanent", false)
+		require.NoError(t, err)
+		require.Equal(t, "content", value)
+	}
 }

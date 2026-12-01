@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -30,8 +31,6 @@ func TestNewConfig_OverrideWithEnvVars(t *testing.T) {
 	t.Setenv("LOGGING_LEVEL", "debug")
 	t.Setenv("RATE_LIMITING_ENABLE", "true")
 	t.Setenv("RATE_LIMITING_LIMIT", "100")
-
-	defer os.Clearenv()
 
 	cfg := NewConfig("nonexistent.yaml") // Load with environment variables
 
@@ -79,4 +78,38 @@ logging:
 	require.Equal(t, "mongo.example.com", cfg.Storage.Host)
 	require.Equal(t, 27017, cfg.Storage.Port)
 	require.Equal(t, "warn", cfg.Logging.Level)
+}
+
+func TestDocumentEnvironmentPathContainsEquals(t *testing.T) {
+	t.Setenv("DOCUMENTS_custom", "/tmp/paste=name.txt")
+	cfg := NewConfig(filepath.Join(t.TempDir(), "missing.yaml"))
+	require.Contains(t, cfg.Documents, DocumentConfig{Key: "custom", Path: "/tmp/paste=name.txt"})
+}
+
+func TestEnvironmentOverridesYAML(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("port: 9000\ndelete_after:\n  enable: false\nrate_limiting:\n  trusted_proxy_count: 0\nstorage:\n  compression: none\n"), 0600))
+	for key, value := range map[string]string{
+		"PORT": "9001", "STATIC_MAX_AGE": "60", "RECOMPRESS_STATIC_ASSETS": "true",
+		"STORAGE_USERNAME": "user", "STORAGE_PASSWORD": "password", "STORAGE_DATABASE": "pastes",
+		"STORAGE_BUCKET": "bucket", "STORAGE_AWS_REGION": "eu-west-1", "STORAGE_FILE_PATH": "/tmp/data", "STORAGE_COMPRESSION": "zstd",
+		"LOGGING_COLORIZE": "true", "RATE_LIMITING_WINDOW": "120", "RATE_LIMITING_TRUSTED_PROXY_COUNT": "2", "DELETE_AFTER_ENABLE": "true",
+	} {
+		t.Setenv(key, value)
+	}
+	cfg := NewConfig(path)
+	require.Equal(t, 9001, cfg.Port)
+	require.Equal(t, 60, cfg.StaticMaxAge)
+	require.True(t, cfg.RecompressStaticAssets)
+	require.Equal(t, "user", cfg.Storage.Username)
+	require.Equal(t, "password", cfg.Storage.Password)
+	require.Equal(t, "pastes", cfg.Storage.Database)
+	require.Equal(t, "bucket", cfg.Storage.Bucket)
+	require.Equal(t, "eu-west-1", cfg.Storage.AWSRegion)
+	require.Equal(t, "/tmp/data", cfg.Storage.FilePath)
+	require.Equal(t, "zstd", cfg.Storage.Compression)
+	require.True(t, cfg.Logging.Colorize)
+	require.Equal(t, 120, cfg.RateLimiting.Window)
+	require.Equal(t, 2, cfg.RateLimiting.TrustedProxyCount)
+	require.True(t, cfg.DeleteAfter.Enable)
 }

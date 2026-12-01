@@ -16,9 +16,8 @@ func BenchmarkFileStorageSet(b *testing.B) {
 			store := NewFileStorage(b.TempDir(), compression, 0)
 			b.ReportAllocs()
 			b.SetBytes(int64(len(payload)))
-			b.ResetTimer()
 
-			for i := 0; i < b.N; i++ {
+			for b.Loop() {
 				if err := store.Set("benchmark", payload, false); err != nil {
 					b.Fatal(err)
 				}
@@ -39,9 +38,8 @@ func BenchmarkFileStorageGet(b *testing.B) {
 
 			b.ReportAllocs()
 			b.SetBytes(int64(len(payload)))
-			b.ResetTimer()
 
-			for i := 0; i < b.N; i++ {
+			for b.Loop() {
 				if _, err := store.Get("benchmark", false); err != nil {
 					b.Fatal(err)
 				}

@@ -8,6 +8,8 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+const fixedExpirationFlag uint32 = 1
+
 type MemcachedStorage struct {
 	client     *memcache.Client
 	expiration int
@@ -15,7 +17,7 @@ type MemcachedStorage struct {
 
 func (s *MemcachedStorage) SetWithDeleteAfter(key, value string, deleteAfter time.Duration) error {
 	seconds := int32((deleteAfter + time.Second - 1) / time.Second)
-	return s.client.Set(&memcache.Item{Key: key, Value: []byte(value), Expiration: seconds})
+	return s.client.Set(&memcache.Item{Key: key, Value: []byte(value), Expiration: seconds, Flags: fixedExpirationFlag})
 }
 
 func NewMemcachedStorage(host string, port int, expiration int) *MemcachedStorage {
@@ -39,6 +41,7 @@ func (s *MemcachedStorage) Set(key string, value string, skip_expiration bool) e
 	}
 	if skip_expiration {
 		item.Expiration = 0
+		item.Flags = fixedExpirationFlag
 	}
 	return s.client.Set(item)
 }
@@ -49,12 +52,10 @@ func (s *MemcachedStorage) Get(key string, skip_expiration bool) (string, error)
 		return "", err
 	}
 
-	if !skip_expiration {
-		s.client.Replace(&memcache.Item{
-			Key:        key,
-			Value:      item.Value,
-			Expiration: int32(s.expiration),
-		})
+	if !skip_expiration && s.expiration > 0 && item.Flags&fixedExpirationFlag == 0 {
+		if err := s.client.Touch(key, int32(s.expiration)); err != nil {
+			return "", err
+		}
 	}
 
 	return string(item.Value), nil

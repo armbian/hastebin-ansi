@@ -3,12 +3,14 @@ package unsafeconv
 import "unsafe"
 
 // UnsafeString returns a string view of b without allocation.
+// The caller must not modify b while the returned string is in use.
 func UnsafeString(b []byte) string {
 	// #nosec G103
-	return *(*string)(unsafe.Pointer(&b))
+	return unsafe.String(unsafe.SliceData(b), len(b))
 }
 
-// UnsafeBytes returns a byte slice view of s without allocation.
+// UnsafeBytes returns a read-only byte slice view of s without allocation.
+// The returned slice must not be modified.
 func UnsafeBytes(s string) []byte {
 	// #nosec G103
 	return unsafe.Slice(unsafe.StringData(s), len(s))
@@ -16,8 +18,8 @@ func UnsafeBytes(s string) []byte {
 
 // Bytes returns a []byte view of s without allocation for any string- or
 // byte-slice-backed type. It relies on string and slice headers both
-// starting with the data pointer (guaranteed by the gc runtime layout, and
-// the same assumption UnsafeString makes). When S's underlying type is
+// starting with the data pointer in the gc runtime layout.
+// When S's underlying type is
 // string, the result aliases immutable memory and must only be read.
 func Bytes[S ~string | ~[]byte](s S) []byte {
 	// #nosec G103

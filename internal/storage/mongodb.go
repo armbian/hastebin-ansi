@@ -98,9 +98,9 @@ func (s *MongoDBStorage) Set(key string, value string, skip_expiration bool) err
 	// Convert value to []byte
 	valueBytes := []byte(value)
 
-	expiration := time.Now().Add(s.expiration)
-	if skip_expiration {
-		expiration = time.Time{}
+	var expiration time.Time
+	if !skip_expiration && s.expiration > 0 {
+		expiration = time.Now().Add(s.expiration)
 	}
 
 	// Create item
@@ -138,7 +138,7 @@ func (s *MongoDBStorage) Get(key string, skip_expiration bool) (string, error) {
 	}
 
 	// Update expiration
-	if !skip_expiration && !i.FixedExpiration {
+	if !skip_expiration && !i.FixedExpiration && !i.Expiration.IsZero() && s.expiration > 0 {
 		i.Expiration = time.Now().Add(s.expiration)
 		update := bson.M{"$set": bson.M{"expiration": i.Expiration}}
 		if _, err := s.collection.UpdateOne(ctx, filter, update); err != nil {

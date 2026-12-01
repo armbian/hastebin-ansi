@@ -314,15 +314,11 @@ func NewConfig(configFile string) *Config {
 		cfg.DeleteAfter.Enable = deleteAfterEnableBool
 	}
 
-	// Walk environment variables for documents
+	// Split only at the first '=' so document paths may contain it too.
 	for _, env := range os.Environ() {
-		if len(env) > 10 && env[:10] == "DOCUMENTS_" {
-			parts := strings.Split(env[10:], "=")
-			if len(parts) == 2 {
-				cfg.Documents = append(cfg.Documents, DocumentConfig{
-					Key:  parts[0],
-					Path: parts[1],
-				})
+		if document, ok := strings.CutPrefix(env, "DOCUMENTS_"); ok {
+			if key, path, ok := strings.Cut(document, "="); ok {
+				cfg.Documents = append(cfg.Documents, DocumentConfig{Key: key, Path: path})
 			}
 		}
 	}

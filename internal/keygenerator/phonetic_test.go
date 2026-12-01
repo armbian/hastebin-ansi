@@ -1,7 +1,6 @@
 package keygenerator
 
 import (
-	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -17,7 +16,6 @@ func TestPhoneticGenerate(t *testing.T) {
 
 	t.Run("Generate with valid length", func(t *testing.T) {
 		key := kg.Generate(10)
-		fmt.Print(key)
 		require.Len(t, key, 10)
 		for _, ch := range key {
 			require.Contains(t, vowels+consonants, string(ch))

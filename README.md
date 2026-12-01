@@ -56,13 +56,20 @@ Go 1.27.4 or newer is required (per `go.mod`).
 go run ./cmd --config config.yaml
 ```
 
-Run the test suite (Docker is required for storage integration tests) and security checks:
+Run the unit tests and security checks (unit tests do not require Docker):
 
 ```bash
-go test -race ./...
+go test -race ./cmd ./config ./handler ./internal/... ./scripts/... ./static
 go vet ./...
 go mod verify
 go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+```
+
+Storage integration tests use the `integration` build tag and require Docker. Coverage is scoped to application packages so Go files shipped in `node_modules` do not distort the report:
+
+```bash
+go test -race -tags=integration -coverprofile=coverage.out ./cmd ./config ./handler ./internal/... ./scripts/... ./static
+go tool cover -func=coverage.out
 ```
 
 CI reads the Go version from `go.mod`. GitHub Actions use explicit version tags, and Dependabot checks Go modules, Docker images, and CI actions weekly. The `x/crypto` version includes the upstream fix for [GO-2026-5932](https://pkg.go.dev/vuln/GO-2026-5932).
@@ -81,8 +88,14 @@ The frontend keeps API requests in `api.js`, rendering in `renderer.js`, and UI/
 Run allocation and throughput benchmarks:
 
 ```bash
-go test -run '^$' -bench . -benchmem ./handler ./internal/storage ./internal/keygenerator
+go test -run '^$' -bench . -benchmem -count=6 ./handler ./internal/storage ./internal/keygenerator
 ```
+
+HTTP benchmarks cover create, raw, JSON, and log routes with 1 KiB, 64 KiB, and 4 MiB payloads. File benchmarks cover compression and cleanup scans over live pastes. S3 benchmarks use a local HTTP server and report requests per read without requiring Docker. Compare repeated runs with `benchstat before.txt after.txt`; do not treat noisy single-run timings as improvements.
+
+Zstd reuses encoders through `sync.Pool` and shares a concurrency-safe bulk decoder to avoid per-request setup; returned data remains owned by each caller. Existing streaming-compressed files remain readable. S3 reads use the metadata already returned by GET instead of sending an extra HEAD request.
+
+Fixed delete-after deadlines are enforced on reads and are not refreshed by access. File cleanup keeps unread expired data inaccessible even before the next sweep. The file backend writes files directly without a global storage lock; keys are exposed after writing completes. It assumes one cleanup worker and no concurrent overwrites or reuse of the same key. A read that passed the deadline check may finish while that paste expires; a read racing deletion may return not found. Redis and Memcached records created by older versions lack the new fixed-expiry marker; when global sliding expiration is enabled, those existing records may retain legacy refresh behavior until they expire or are rewritten.
 
 ## Configuration
 

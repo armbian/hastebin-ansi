@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -83,39 +84,28 @@ func (s *S3Storage) Set(key string, value string, skip_expiration bool) error {
 }
 
 func (s *S3Storage) Get(key string, skip_expiration bool) (string, error) {
-	var nsk *types.NoSuchKey
-
-	ctx := context.Background() // TODO: Add timeout control
-	head, err := s.svc.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &s.bucket, Key: aws.String(key)})
-	var notFound *types.NotFound
-	if errors.As(err, &notFound) {
-		return "", ErrNotFound
-	}
+	ctx := context.Background()
+	// GET includes the same metadata as HEAD, avoiding a second round trip.
+	object, err := s.svc.GetObject(ctx, &s3.GetObjectInput{Bucket: &s.bucket, Key: aws.String(key)})
 	if err != nil {
+		var missing *types.NoSuchKey
+		var response interface{ HTTPStatusCode() int }
+		if errors.As(err, &missing) || (errors.As(err, &response) && response.HTTPStatusCode() == http.StatusNotFound) {
+			return "", ErrNotFound
+		}
 		return "", err
 	}
-	if raw := head.Metadata["expires-at"]; raw != "" {
-		expiresAt, parseErr := strconv.ParseInt(raw, 10, 64)
-		if parseErr != nil {
-			return "", parseErr
+	defer object.Body.Close()
+	if raw := object.Metadata["expires-at"]; raw != "" {
+		expiresAt, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return "", err
 		}
 		if time.Now().Unix() >= expiresAt {
 			_, _ = s.svc.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &s.bucket, Key: aws.String(key)})
 			return "", ErrNotFound
 		}
 	}
-
-	object, err := s.svc.GetObject(ctx, &s3.GetObjectInput{
-		Bucket: &s.bucket,
-		Key:    aws.String(key),
-	})
-	if errors.As(err, &nsk) {
-		return "", ErrNotFound
-	}
-	if err != nil {
-		return "", err
-	}
-	defer object.Body.Close()
 	data, err := io.ReadAll(object.Body)
 	return string(data), err
 }

@@ -1,3 +1,5 @@
+//go:build integration
+
 package storage
 
 import (
@@ -101,4 +103,17 @@ func TestMongoDBStorageSkipExpiration(t *testing.T) {
 	require.Equal(t, "persistentValue", val)
 
 	require.NoError(t, store.Close())
+}
+
+func TestMongoDBStorageNoExpiry(t *testing.T) {
+	host, port, cleanup := setupMongoContainer(t)
+	t.Cleanup(cleanup)
+	store := NewMongoDBStorage(host, port, "", "", "testdb", 0)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	require.NoError(t, store.Set("permanent", "content", false))
+	for range 2 {
+		value, err := store.Get("permanent", false)
+		require.NoError(t, err)
+		require.Equal(t, "content", value)
+	}
 }

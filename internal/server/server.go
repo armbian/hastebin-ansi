@@ -3,10 +3,11 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"io"
+	"io/fs"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/armbian/ansi-hastebin/config"
@@ -28,6 +29,7 @@ type Server struct {
 	server       *http.Server
 	mux          *chi.Mux
 	cleanupStop  chan struct{}
+	shutdownOnce sync.Once
 }
 
 func NewServer(config *config.Config, storage storage.Storage, keyGenerator keygenerator.KeyGenerator) *Server {
@@ -95,23 +97,13 @@ func (s *Server) RegisterRoutes() {
 
 	s.mux.Get("/*", func(w http.ResponseWriter, r *http.Request) {
 		path := strings.TrimPrefix(r.URL.Path, "/")
-		if _, err := static.StaticFS.Open(path); err == nil {
+		if _, err := fs.Stat(static.StaticFS, path); err == nil {
 			fileServer.ServeHTTP(w, r)
 			return
 		}
 
-		// If file does not exist, serve index.html
-		index, err := static.StaticFS.Open("index.html")
-		if err != nil {
-			http.Error(w, "Not found", http.StatusNotFound)
-			return
-		}
-		defer index.Close()
-
-		if _, err := io.Copy(w, index); err != nil {
-			http.Error(w, "Internal server error", http.StatusInternalServerError)
-			return
-		}
+		// Paste URLs are handled by the frontend; ServeFileFS also sets MIME headers.
+		http.ServeFileFS(w, r, static.StaticFS, "index.html")
 	})
 }
 
@@ -160,14 +152,15 @@ func (s *Server) cleanupLoop(cleaner storage.ExpiredPasteCleaner) {
 }
 
 func (s *Server) Shutdown(ctx context.Context) {
-	log.Info().Msg("Gracefully shutting down server")
-	close(s.cleanupStop)
-
-	if err := s.storage.Close(); err != nil {
-		log.Error().Err(err).Msg("Failed to close storage")
-	}
-
-	if err := s.server.Shutdown(ctx); err != nil {
-		log.Error().Err(err).Msg("Failed to shutdown server")
-	}
+	s.shutdownOnce.Do(func() {
+		log.Info().Msg("Gracefully shutting down server")
+		close(s.cleanupStop)
+		// Drain active requests before closing the storage they use.
+		if err := s.server.Shutdown(ctx); err != nil {
+			log.Error().Err(err).Msg("Failed to shutdown server")
+		}
+		if err := s.storage.Close(); err != nil {
+			log.Error().Err(err).Msg("Failed to close storage")
+		}
+	})
 }

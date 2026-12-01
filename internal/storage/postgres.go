@@ -50,9 +50,9 @@ func (s *PostgresStorage) Set(key string, value string, skip_expiration bool) er
 	ctx := context.Background() // TODO: Add timeout control
 
 	now := time.Now()
-	expiration := now.Add(time.Duration(s.expiration) * time.Second).Unix()
-	if skip_expiration {
-		expiration = 0
+	var expiration int64
+	if !skip_expiration && s.expiration > 0 {
+		expiration = now.Add(time.Duration(s.expiration) * time.Second).Unix()
 	}
 
 	_, err := s.pool.Exec(ctx, setSQLQuery, key, value, expiration, false)
@@ -87,7 +87,7 @@ func (s *PostgresStorage) Get(key string, skip_expiration bool) (string, error) 
 	}
 
 	// Update expiration
-	if !skip_expiration && !fixedExpiration {
+	if !skip_expiration && !fixedExpiration && expiration != 0 && s.expiration > 0 {
 		_, err = s.pool.Exec(ctx, updateSQLQuery, time.Now().Add(time.Duration(s.expiration)*time.Second).Unix(), id)
 		if err != nil {
 			return "", err

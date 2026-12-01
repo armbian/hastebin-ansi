@@ -1,3 +1,5 @@
+//go:build integration
+
 package storage
 
 import (
@@ -85,6 +87,15 @@ func TestRedisStorage_SetAndGet(t *testing.T) {
 	ttlAfterGetNoExpire, err := storage.client.TTL(context.Background(), keyNoExpire).Result()
 	require.NoError(t, err)
 	require.Equal(t, -1*time.Nanosecond, ttlAfterGetNoExpire) // -1ns means no expiration
+
+	noExpiry := NewRedisStorage(host, port, "", "", 0)
+	require.NoError(t, noExpiry.Set("permanent", "content", false))
+	for range 2 {
+		value, err := noExpiry.Get("permanent", false)
+		require.NoError(t, err)
+		require.Equal(t, "content", value)
+	}
+	require.NoError(t, noExpiry.Close())
 
 	require.NoError(t, storage.Close())
 }
