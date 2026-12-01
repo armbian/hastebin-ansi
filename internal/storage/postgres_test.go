@@ -30,7 +30,7 @@ func setupTestContainer(t *testing.T) (string, int, func()) {
 	port, err := container.MappedPort(context.Background(), "5432")
 	require.NoError(t, err)
 
-	return host, port.Int(), func() {
+	return host, int(port.Num()), func() {
 		require.NoError(t, container.Terminate(context.Background()))
 	}
 }

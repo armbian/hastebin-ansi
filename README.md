@@ -22,13 +22,13 @@ Armbian Hastebin is a lightweight pastebin server written in Go with ANSI color 
 
 ## Built With
 
-- **Go** (`go.mod` module `github.com/armbian/ansi-hastebin`, targeting Go 1.26) — application code in `cmd/`, `handler/`, `config/`, and `internal/`
+- **Go** (`go.mod` module `github.com/armbian/ansi-hastebin`, targeting Go 1.27.4) — application code in `cmd/`, `handler/`, `config/`, and `internal/`
 - **HTTP router**: [`go-chi/chi`](https://github.com/go-chi/chi) with [`go-chi/httprate`](https://github.com/go-chi/httprate) for rate limiting
 - **Storage clients**: `redis/go-redis`, `bradfitz/gomemcache`, `mongo-driver`, `jackc/pgx`, `aws-sdk-go-v2` (S3)
 - **Compression**: `klauspost/compress` (gzip, zstd)
 - **Observability**: `prometheus/client_golang`, `rs/zerolog`
 - **Testing**: `stretchr/testify`, `testcontainers-go` (including the MinIO module)
-- **Config**: `gopkg.in/yaml.v3`
+- **Config**: `go.yaml.in/yaml/v3`
 - **Front-end assets**: static HTML/CSS/JS under `static/`, embedded into the binary via `static/static.go`
 - **Container**: multi-stage `Dockerfile` (Alpine builder → `gcr.io/distroless/static:nonroot`)
 
@@ -36,8 +36,12 @@ Armbian Hastebin is a lightweight pastebin server written in Go with ANSI color 
 
 ### Docker Compose
 
+Compose sets the container UID/GID to `65532:65532` through `user`. Adjust that value for your deployment and match the paste directory ownership. The image also inherits a non-root default user from its Distroless base. Before the first start, or when upgrading an existing root-run container, give the configured user access to the paste directory:
+
 ```bash
-docker compose up --build
+sudo mkdir -p data
+sudo chown -R 65532:65532 data
+docker compose up -d --build
 ```
 
 The application listens on `http://localhost:7777` by default. Paste files are persisted under `./data` (see `docker-compose.yaml`).
@@ -46,17 +50,22 @@ Static assets are embedded in the Go binary, so rebuild the image after changing
 
 ### Local development
 
-Go 1.26 or newer is required (per `go.mod`).
+Go 1.27.4 or newer is required (per `go.mod`).
 
 ```bash
 go run ./cmd --config config.yaml
 ```
 
-Run the test suite:
+Run the test suite (Docker is required for storage integration tests) and security checks:
 
 ```bash
-go test ./...
+go test -race ./...
+go vet ./...
+go mod verify
+go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 ```
+
+CI reads the Go version from `go.mod`. GitHub Actions use explicit version tags, and Dependabot checks Go modules, Docker images, and CI actions weekly. The `x/crypto` version includes the upstream fix for [GO-2026-5932](https://pkg.go.dev/vuln/GO-2026-5932).
 
 Run allocation and throughput benchmarks:
 

@@ -45,7 +45,7 @@ func setupMongoContainer(t *testing.T) (string, int, func()) {
 		require.NoError(t, mongoContainer.Terminate(ctx))
 	}
 
-	return host, port.Int(), cleanup
+	return host, int(port.Num()), cleanup
 }
 
 func TestMongoDBStorage(t *testing.T) {

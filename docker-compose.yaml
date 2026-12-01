@@ -1,13 +1,17 @@
-version: '3.0'
 services:
   haste-server:
     build: .
+    user: "65532:65532"
     environment:
       - STORAGE_TYPE=file
       - STORAGE_FILE_PATH=/app/pastes
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "7777:7777"
     volumes:
-      - ./config.yaml:/app/config.yaml
-      - ./about.md:/app/about.md
+      - ./config.yaml:/app/config.yaml:ro
+      - ./about.md:/app/about.md:ro
       - "./data:/app/pastes"

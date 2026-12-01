@@ -35,7 +35,7 @@ haste_document.prototype.load = function (key, callback, lang) {
                 highlighted = high.value;
             } else if (lang !== undefined && lang !== 'ans') {
                 console.log("Highlighting as", lang);
-                high = hljs.highlight(lang, res.data);
+                high = hljs.highlight(res.data, {language: lang});
                 final_language = high.language;
                 highlighted = high.value;
             } else {
@@ -75,7 +75,7 @@ haste_document.prototype.save = function (data, deleteAfter, callback) {
             });
         }, error: function (res) {
             try {
-                callback($.parseJSON(res.responseText));
+                callback(JSON.parse(res.responseText));
             } catch (e) {
                 callback({message: 'Something went wrong!'});
             }
@@ -112,11 +112,11 @@ haste.prototype.configureToolbar = function () {
         $toggle.attr('aria-label', collapsed ? 'Show paste controls' : 'Hide paste controls');
     }
 
-    $toggle.click(function () {
+    $toggle.on('click', function () {
         setCollapsed(!$toolbar.hasClass('is-collapsed'));
     });
 
-    $(document).keydown(function (evt) {
+    $(document).on('keydown', function (evt) {
         if (evt.key === 'Escape' && window.matchMedia('(max-width: 720px)').matches) {
             setCollapsed(true);
         }
@@ -131,7 +131,7 @@ haste.prototype.setTitle = function (ext) {
 
 // Show a message box
 haste.prototype.showMessage = function (msg, cls) {
-    var msgBox = $('<li class="' + (cls || 'info') + '">' + msg + '</li>');
+    var msgBox = $('<li>').addClass(cls || 'info').text(msg);
     $('#messages').prepend(msgBox);
     setTimeout(function () {
         msgBox.slideUp('fast', function () {
@@ -355,21 +355,21 @@ haste.prototype.configureButtons = function () {
 
 haste.prototype.configureButton = function (options) {
     // Handle the click action
-    options.$where.click(function (evt) {
+    options.$where.on('click', function (evt) {
         evt.preventDefault();
         if (!options.clickDisabled && $(this).hasClass('enabled')) {
             options.action();
         }
     });
     // Show the label
-    options.$where.mouseenter(function () {
+    options.$where.on('mouseenter', function () {
         $('#box3 .label').text(options.label);
         $('#box3 .shortcut').text(options.shortcutDescription || '');
         $('#box3').show();
         $(this).append($('#pointer').remove().show());
     });
     // Hide the label
-    options.$where.mouseleave(function () {
+    options.$where.on('mouseleave', function () {
         $('#box3').hide();
         $('#pointer').hide();
     });
@@ -378,7 +378,7 @@ haste.prototype.configureButton = function (options) {
 // Configure keyboard shortcuts for the textarea
 haste.prototype.configureShortcuts = function () {
     var _this = this;
-    $(document.body).keydown(function (evt) {
+    $(document.body).on('keydown', function (evt) {
         var button;
         for (var i = 0; i < _this.buttons.length; i++) {
             button = _this.buttons[i];
@@ -394,7 +394,7 @@ haste.prototype.configureShortcuts = function () {
 ///// Tab behavior in the textarea - 2 spaces per tab
 $(function () {
 
-    $('textarea').keydown(function (evt) {
+    $('textarea').on('keydown', function (evt) {
         if (evt.keyCode === 9) {
             evt.preventDefault();
             var myValue = '  ';

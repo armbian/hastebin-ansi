@@ -32,7 +32,7 @@ func setupRedisContainer(t *testing.T) (string, int, func()) {
 	port, err := container.MappedPort(ctx, "6379")
 	require.NoError(t, err)
 
-	return host, port.Int(), func() {
+	return host, int(port.Num()), func() {
 		require.NoError(t, container.Terminate(ctx))
 	}
 }
