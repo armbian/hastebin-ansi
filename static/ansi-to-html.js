@@ -1,10 +1,7 @@
-'use strict';
-
 // Original From https://github.com/rburns/ansi-to-html/blob/master/lib/ansi_to_html.js
 
-//const entities = require('entities');
 const defaults = {
-    fg: '#FFF', bg: '#000', newline: false, stream: false, colors: getDefaultColors()
+    fg: '#FFF', colors: getDefaultColors()
 };
 
 function getDefaultColors() {
@@ -98,7 +95,7 @@ function generateOutput(stack, token, data, options) {
     let result;
 
     if (token === 'text') {
-        result = pushText(data, options);
+        result = pushText(data);
     } else if (token === 'display') {
         result = handleDisplay(stack, data, options);
     } else if (token === 'xterm256Foreground') {
@@ -119,11 +116,11 @@ function generateOutput(stack, token, data, options) {
  */
 function handleRgb(stack, data) {
     data = data.substring(2).slice(0, -1);
-    const operation = +data.substr(0, 2);
+    const operation = +data.slice(0, 2);
 
     const color = data.substring(5).split(';');
     const rgb = color.map(function (value) {
-        return ('0' + Number(value).toString(16)).substr(-2);
+        return Number(value).toString(16).padStart(2, '0').slice(-2);
     }).join('');
 
     return pushStyle(stack, (operation === 38 ? 'color:#' : 'background-color:#') + rgb);
@@ -139,32 +136,27 @@ function handleDisplay(stack, code, options) {
     code = parseInt(code, 10);
 
     const codeMap = {
-        '-1': () => '<br/>',
         0: () => stack.length && resetStyles(stack),
         1: () => pushTag(stack, 'b'), // bold
         3: () => pushTag(stack, 'i'),
-        4: () => pushTag(stack, 'u'), //8: () => pushStyle(stack, 'display:none'),
-        9: () => pushTag(stack, 'strike'),
+        4: () => pushTag(stack, 'u'),
+        9: () => pushTag(stack, 's'),
         22: () => pushStyle(stack, 'font-weight:normal;text-decoration:none;font-style:normal'),
         23: () => closeTag(stack, 'i'),
         24: () => closeTag(stack, 'u'),
-        39: () => pushForegroundColor(stack, options.fg), //49: () => pushBackgroundColor(stack, options.bg),
+        39: () => pushForegroundColor(stack, options.fg),
         53: () => pushStyle(stack, 'text-decoration:overline')
     };
 
+    // Standard background colors stay disabled to preserve the paste theme.
     let result;
     if (codeMap[code]) {
         result = codeMap[code]();
-    } else if (4 < code && code < 7) {
-        result = pushTag(stack, 'blink');
+
     } else if (29 < code && code < 38) {
         result = pushForegroundColor(stack, options.colors[code - 30]);
-        //} else if ((39 < code && code < 48)) {
-        //    result = pushBackgroundColor(stack, options.colors[code - 40]);
     } else if ((89 < code && code < 98)) {
         result = pushForegroundColor(stack, options.colors[8 + (code - 90)]);
-        //} else if ((99 < code && code < 108)) {
-        //    result = pushBackgroundColor(stack, options.colors[8 + (code - 100)]);
     }
 
     return result;
@@ -203,52 +195,10 @@ function range(low, high) {
 
 
 /**
- * Returns a new function that is true if value is NOT the same category
- * @param {string} category
- * @returns {function}
- */
-function notCategory(category) {
-    return function (e) {
-        return (category === null || e.category !== category) && category !== 'all';
-    };
-}
-
-/**
- * Converts a code into an ansi token type
- * @param {number} code
- * @returns {string}
- */
-function categoryForCode(code) {
-    code = parseInt(code, 10);
-    let result = null;
-
-    if (code === 0) {
-        result = 'all';
-    } else if (code === 1) {
-        result = 'bold';
-    } else if ((2 < code && code < 5)) {
-        result = 'underline';
-    } else if ((4 < code && code < 7)) {
-        result = 'blink';
-    } else if (code === 8) {
-        result = 'hide';
-    } else if (code === 9) {
-        result = 'strike';
-    } else if ((29 < code && code < 38) || code === 39 || (89 < code && code < 98)) {
-        result = 'foreground-color';
-    } else if ((39 < code && code < 48) || code === 49 || (99 < code && code < 108)) {
-        result = 'background-color';
-    }
-
-    return result;
-}
-
-/**
  * @param {string} text
- * @param {object} options
  * @returns {string}
  */
-function pushText(text, options) {
+function pushText(text) {
     return text
         .replace(/&/g, '&amp;')
         .replace(/>/g, '&gt;')
@@ -308,11 +258,10 @@ function closeTag(stack, style) {
 
 /**
  * @param {string} text
- * @param {object} options
  * @param {function} callback
  * @returns {Array}
  */
-function tokenize(text, options, callback) {
+function tokenize(text, callback) {
     let ansiMatch = false;
     const ansiHandler = 3;
 
@@ -320,33 +269,29 @@ function tokenize(text, options, callback) {
         return '';
     }
 
-    function removeXterm256Foreground(m, g1) {
+    function removeXterm256Foreground(_match, g1) {
         callback('xterm256Foreground', g1);
         return '';
     }
 
-    function removeXterm256Background(m, g1) {
+    function removeXterm256Background(_match, g1) {
         callback('xterm256Background', g1);
         return '';
     }
 
     function newline(m) {
-        if (options.newline) {
-            callback('display', -1);
-        } else {
-            callback('text', m);
-        }
+        callback('text', m);
 
         return '';
     }
 
-    function ansiMess(m, g1) {
+    function ansiMess(_match, g1) {
         ansiMatch = true;
         if (g1.trim().length === 0) {
             g1 = '0';
         }
 
-        g1 = g1.trimRight(';').split(';');
+        g1 = g1.replace(/;$/, '').split(';');
 
         for (const g of g1) {
             callback('display', g);
@@ -453,79 +398,13 @@ function tokenize(text, options, callback) {
     return results1;
 }
 
-/**
- * If streaming, then the stack is "sticky"
- *
- * @param {Array} stickyStack
- * @param {string} token
- * @param {*} data
- * @returns {Array}
- */
-function updateStickyStack(stickyStack, token, data) {
-    if (token !== 'text') {
-        stickyStack = stickyStack.filter(notCategory(categoryForCode(data)));
-        stickyStack.push({token, data, category: categoryForCode(data)});
-    }
-
-    return stickyStack;
+export default function ansiToHtml(text) {
+    const stack = [];
+    const output = [];
+    tokenize(text, (token, data) => {
+        const fragment = generateOutput(stack, token, data, defaults);
+        if (fragment) output.push(fragment);
+    });
+    if (stack.length) output.push(resetStyles(stack));
+    return output.join('');
 }
-
-class Filter {
-    /**
-     * @param {object} options
-     * @param {string=} options.fg The default foreground color used when reset color codes are encountered.
-     * @param {string=} options.bg The default background color used when reset color codes are encountered.
-     * @param {boolean=} options.newline Convert newline characters to `<br/>`.
-     * @param {boolean=} options.stream Save style state across invocations of `toHtml()`.
-     * @param {(string[] | {[code: number]: string})=} options.colors Can override specific colors or the entire ANSI palette.
-     */
-    constructor(options) {
-        options = options || {};
-
-        if (options.colors) {
-            options.colors = Object.assign({}, defaults.colors, options.colors);
-        }
-
-        this.options = Object.assign({}, defaults, options);
-        this.stack = [];
-        this.stickyStack = [];
-    }
-
-    /**
-     * @param {string | string[]} input
-     * @returns {string}
-     */
-    toHtml(input) {
-        input = typeof input === 'string' ? [input] : input;
-        const {stack, options} = this;
-        const buf = [];
-
-        this.stickyStack.forEach(element => {
-            const output = generateOutput(stack, element.token, element.data, options);
-
-            if (output) {
-                buf.push(output);
-            }
-        });
-
-        tokenize(input.join(''), options, (token, data) => {
-            const output = generateOutput(stack, token, data, options);
-
-            if (output) {
-                buf.push(output);
-            }
-
-            if (options.stream) {
-                this.stickyStack = updateStickyStack(this.stickyStack, token, data);
-            }
-        });
-
-        if (stack.length) {
-            buf.push(resetStyles(stack));
-        }
-
-        return buf.join('');
-    }
-}
-
-//module.exports = Filter;

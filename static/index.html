@@ -1,3 +1,4 @@
+<!doctype html>
 <html lang="en">
 
 <head>
@@ -6,83 +7,28 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/firacode@6.2.0/distr/fira_code.css">
-
-
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.12.0/styles/github-dark.min.css"
-        integrity="sha384-wH75j6z1lH97ZOpMOInqhgKzFkAInZPPSPlZpYKYTOqsaizPvhQZmAtLcPKXpLyH"
-        crossorigin="anonymous" referrerpolicy="no-referrer" />
-    <link rel="stylesheet" type="text/css" href="solarized_dark.css" />
-    <link rel="stylesheet" type="text/css" href="application.css?v=0.0.10" />
-    <script src="https://code.jquery.com/jquery-4.0.0.min.js"
-        integrity="sha384-fgGyf7Mo7DURSOMnOy7ed+dkq5Job205Gnzu6QIg0BOHKaqt4D76Dt8VlDCzcMHV"
-        crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.12.0/highlight.min.js"
+    <link rel="stylesheet" href="solarized_dark.css" />
+    <link rel="stylesheet" href="application.css?v=0.0.12" />
+    <script id="highlighter" async src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.12.0/highlight.min.js"
         integrity="sha384-wjfDDhOPPdjtva8vWBhWeVprSpmxisEu5aYT3q1JyACqXpdKpo3PWZTMVq24MBix"
         crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-
-    <script type="text/javascript" src="ansi-to-html.js?v=0.0.9"></script>
-    <script type="text/javascript" src="application.js?v=0.0.11"></script>
+    <script type="module" src="application.js?v=0.0.13"></script>
 
     <meta name="robots" content="noindex,nofollow" />
-
-    <script type="text/javascript">
-        var app = null;
-        // Handle pops
-        var handlePop = function (evt) {
-            var path = evt.target.location.pathname;
-            if (path === '/') {
-                app.newDocument(true);
-            } else {
-                app.loadDocument(path.substring(1, path.length));
-            }
-        };
-        // Set up the pop state to handle loads, skipping the first load
-        // to make chrome behave like others:
-        // http://code.google.com/p/chromium/issues/detail?id=63040
-        setTimeout(function () {
-            window.onpopstate = function (evt) {
-                try {
-                    handlePop(evt);
-                } catch (err) {
-                    /* not loaded yet */
-                }
-            };
-        }, 1000);
-        // Construct app and load initial path
-        $(function () {
-            app = new haste('hastebin', {
-                twitter: false
-            });
-            $.getJSON('/api/config', function (config) {
-                if (config.delete_after_enabled) {
-                    $('#delete-after-control').show();
-                }
-            });
-            handlePop({
-                target: window
-            });
-        });
-    </script>
-
 </head>
 
 <body>
-    <ul id="messages"></ul>
+    <ul id="messages" aria-live="polite" aria-relevant="additions"></ul>
+    <p id="status" role="status"></p>
 
     <button id="menu-toggle" type="button" aria-controls="key" aria-expanded="true" aria-label="Toggle paste controls">
         <span aria-hidden="true">☰</span>
     </button>
     <div id="key">
-        <div id="pointer" style="display:none;"></div>
         <div id="box1">
-            <!--suppress HtmlUnknownTarget -->
             <a href="/about.md" class="logo" aria-label="Armbian Hastebin home"></a>
         </div>
-        <label id="delete-after-control" class="delete-after-label" for="delete-after" style="display:none">Delete after
+        <label id="delete-after-control" class="delete-after-label" for="delete-after" hidden>Delete after
             <select id="delete-after">
                 <option value="never">Never</option>
                 <option value="10m">10 minutes</option>
@@ -92,24 +38,17 @@
             </select>
         </label>
         <div id="box2">
-            <button class="save function button-picture" aria-label="Save paste" title="Save">Save</button>
-            <button class="new function button-picture" aria-label="Create new paste" title="New">New</button>
-            <button class="duplicate function button-picture" aria-label="Duplicate and edit paste"
-                title="Duplicate & Edit">Duplicate & Edit</button>
-            <button class="raw function button-picture" aria-label="View raw text" title="Just Text">Just Text</button>
-            <button class="twitter function button-picture" aria-label="Share on Twitter"
-                title="Twitter">Twitter</button>
-        </div>
-        <div id="box3" style="display:none;">
-            <div class="label"></div>
-            <div class="shortcut"></div>
+            <button data-action="save" disabled class="save function button-picture" aria-label="Save paste" title="Save" aria-keyshortcuts="Control+S Meta+S">Save</button>
+            <button data-action="new" disabled class="new function button-picture" aria-label="Create new paste" title="New" aria-keyshortcuts="Control+N Meta+N">New</button>
+            <button data-action="duplicate" disabled class="duplicate function button-picture" aria-label="Duplicate and edit paste"
+                title="Duplicate & Edit" aria-keyshortcuts="Control+D Meta+D">Duplicate & Edit</button>
+            <button data-action="raw" disabled class="raw function button-picture" aria-label="View raw text" title="Just Text" aria-keyshortcuts="Control+Shift+R Meta+Shift+R">Just Text</button>
         </div>
     </div>
 
-    <div id="linenos"></div>
-    <pre id="box" style="display:none;" class="hljs" tabindex="0"><code></code></pre>
-    <!--suppress HtmlFormInputWithoutLabel -->
-    <textarea spellcheck="false" style="display:none;"></textarea>
+    <div id="linenos" aria-hidden="true"></div>
+    <pre id="box" hidden class="hljs" tabindex="0"><code></code></pre>
+    <textarea spellcheck="false" aria-label="Paste text" hidden></textarea>
 
 </body>
 

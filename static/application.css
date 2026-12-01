@@ -139,47 +139,14 @@ textarea {
     outline-offset: 2px;
 }
 
-#box2 .link embed {
-    vertical-align: bottom;
-    /* fix for zeroClipboard style */
-}
-
 #box2 .function.enabled:hover {
-    cursor: hand;
     cursor: pointer;
 }
 
-#pointer {
-    display: block;
-    height: 5px;
-    width: 10px;
-    background: url(hover-dropdown-tip.png);
-    bottom: 0px;
-    position: absolute;
-    margin: auto;
-    left: 0px;
-    right: 0px;
-}
-
-#box3,
-#messages li {
-    background: #173e48;
-    font-family: Helvetica, sans-serif;
-    font-size: 12px;
-    line-height: 14px;
-    padding: 10px 15px;
-    user-select: none;
-}
-
-#box3 .label,
 #messages li {
     color: #fff;
-    font-weight: bold;
-}
-
-#box3 .shortcut {
-    color: #c4dce3;
-    font-weight: normal;
+    font: 12px/1.4 Helvetica, sans-serif;
+    padding: 10px 15px;
 }
 
 #box2 .function.save {
@@ -228,18 +195,6 @@ textarea {
 
 #box2 .function.enabled.raw:hover {
     background-position: -116px bottom;
-}
-
-#box2 .function.twitter {
-    background-position: -153px top;
-}
-
-#box2 .function.enabled.twitter {
-    background-position: -153px center;
-}
-
-#box2 .function.enabled.twitter:hover {
-    background-position: -153px bottom;
 }
 
 #box2 .button-picture {
@@ -375,11 +330,6 @@ textarea {
         top: 64px;
     }
 
-    #box3,
-    #pointer {
-        display: none !important;
-    }
-
     textarea,
     #box {
         min-height: calc(100dvh - var(--content-top) - 16px);
@@ -403,4 +353,26 @@ textarea {
         display: none;
     }
 
+}
+
+[hidden] { display: none !important; }
+
+#linenos span { display: block; }
+
+#status {
+    position: fixed;
+    bottom: 12px;
+    left: 16px;
+    margin: 0;
+    padding: 8px;
+    background: #08323c;
+    z-index: 1002;
+}
+
+#status:empty { display: none; }
+
+#messages { z-index: 1003; }
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; }
 }

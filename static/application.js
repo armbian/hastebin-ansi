@@ -1,426 +1,187 @@
-/* global $, hljs, window, document */
+import {getConfig, loadDocument, saveDocument} from './api.js';
+import {detectLanguage, renderDocument} from './renderer.js';
+import {setupEditor} from './editor.js';
 
-///// represents a single document
-var haste_document = function () {
-    this.locked = false;
-};
+const editor = document.querySelector('textarea');
+const resetEditor = setupEditor(editor);
+const box = document.querySelector('#box');
+const code = box.querySelector('code');
+const linenos = document.querySelector('#linenos');
+const toolbar = document.querySelector('#key');
+const toggle = document.querySelector('#menu-toggle');
+const expiry = document.querySelector('#delete-after');
+const buttons = [...document.querySelectorAll('[data-action]')];
+const mobile = matchMedia('(max-width: 720px)');
+let mode = 'editing';
+let current = null;
+let pendingLoad = null;
+let revision = 0;
+let expiryEnabled = false;
+let collapsed = false;
 
-// Escapes HTML tag characters
-haste_document.prototype.htmlEscape = function (s) {
-    return s
-        .replace(/&/g, '&amp;')
-        .replace(/>/g, '&gt;')
-        .replace(/</g, '&lt;')
-        .replace(/"/g, '&quot;');
-};
+function notify(message, error = true) {
+    const item = document.createElement('li');
+    item.className = error ? 'error' : 'info';
+    item.textContent = message;
+    document.querySelector('#messages').prepend(item);
+    setTimeout(() => item.remove(), error ? 8000 : 4000);
+}
 
-// Get this document from the server and lock it here
-haste_document.prototype.load = function (key, callback, lang) {
-    console.log("Loading document key", key, "lang", lang);
-    var _this = this;
-    $.ajax('/documents/' + key, {
-        type: 'get', dataType: 'json', success: function (res) {
-            console.log("Loaded success document key", key, "lang", lang);
-            _this.locked = true;
-            _this.key = key;
-            _this.data = res.data;
-
-            let final_language;
-            let highlighted;
-            var high;
-            if (lang === 'txt') {
-                console.log("Highlighting as text");
-                high = {value: _this.htmlEscape(res.data)};
-                final_language = high.language;
-                highlighted = high.value;
-            } else if (lang !== undefined && lang !== 'ans') {
-                console.log("Highlighting as", lang);
-                high = hljs.highlight(res.data, {language: lang});
-                final_language = high.language;
-                highlighted = high.value;
-            } else {
-                // don't guess, use ANSI
-                console.log("Highlighting ANSI");
-                final_language = "ans"
-                highlighted = new Filter({}).toHtml(res.data);
-                console.log("ANSI highlighted!");
-            }
-            //console.log("Language FINAL", final_language, "value", highlighted);
-            let lineCount = res.data.split('\n').length;
-            console.log("Line count", lineCount);
-            callback({
-                    value: highlighted, key: key, language: final_language || lang, lineCount: lineCount
-                }
-            );
-        }, error: function () {
-            callback(false);
-        }
-    });
-};
-
-// Save this document to the server and lock it here
-haste_document.prototype.save = function (data, deleteAfter, callback) {
-    if (this.locked) {
-        return false;
+function updateControls() {
+    const available = {
+        new: mode !== 'saving',
+        save: mode === 'editing' && editor.value.trim() !== '',
+        duplicate: mode === 'viewing',
+        raw: mode === 'viewing'
+    };
+    for (const button of buttons) {
+        button.disabled = !available[button.dataset.action];
+        button.classList.toggle('enabled', !button.disabled);
     }
-    this.data = data;
-    var _this = this;
-    $.ajax('/documents', {
-        type: 'post', data: data, dataType: 'json', contentType: 'text/plain; charset=utf-8', headers: deleteAfter === 'never' ? {} : {'X-Delete-After': deleteAfter}, success: function (res) {
-            _this.locked = true;
-            _this.key = res.key;
-            var high = hljs.highlightAuto(data);
-            callback(null, {
-                value: high.value, key: res.key, language: high.language, lineCount: data.split('\n').length
-            });
-        }, error: function (res) {
-            try {
-                callback(JSON.parse(res.responseText));
-            } catch (e) {
-                callback({message: 'Something went wrong!'});
-            }
-        }
-    });
-};
+    editor.readOnly = mode === 'saving';
+    expiry.disabled = !expiryEnabled || mode === 'saving';
+    box.setAttribute('aria-busy', String(mode === 'loading'));
+    editor.setAttribute('aria-busy', String(mode === 'saving'));
+    document.querySelector('#status').textContent = mode === 'loading' ? 'Loading document…' : mode === 'saving' ? 'Saving document…' : '';
+}
 
-///// represents the paste application
+function cancelLoad() {
+    revision++;
+    pendingLoad?.abort();
+    pendingLoad = null;
+}
 
-var haste = function (appName, options) {
-    this.appName = appName;
-    this.$textarea = $('textarea');
-    this.$box = $('#box');
-    this.$code = $('#box code');
-    this.$linenos = $('#linenos');
-    this.options = options;
-    this.configureShortcuts();
-    this.configureButtons();
-    this.configureToolbar();
-    // If Twitter is disabled, hide the button
-    if (!options.twitter) {
-        $('#box2 .twitter').hide();
-    }
-};
-
-haste.prototype.configureToolbar = function () {
-    var $toolbar = $('#key');
-    var $toggle = $('#menu-toggle');
-
-    function setCollapsed(collapsed) {
-        $toolbar.toggleClass('is-collapsed', collapsed);
-        $(document.body).toggleClass('toolbar-collapsed', collapsed);
-        $toggle.attr('aria-expanded', String(!collapsed));
-        $toggle.attr('aria-label', collapsed ? 'Show paste controls' : 'Hide paste controls');
-    }
-
-    $toggle.on('click', function () {
-        setCollapsed(!$toolbar.hasClass('is-collapsed'));
-    });
-
-    $(document).on('keydown', function (evt) {
-        if (evt.key === 'Escape' && window.matchMedia('(max-width: 720px)').matches) {
-            setCollapsed(true);
-        }
-    });
-};
-
-// Set the page title - include the appName
-haste.prototype.setTitle = function (ext) {
-    var title = ext ? (this.appName + ' - ' + ext) : this.appName;
-    document.title = title;
-};
-
-// Show a message box
-haste.prototype.showMessage = function (msg, cls) {
-    var msgBox = $('<li>').addClass(cls || 'info').text(msg);
-    $('#messages').prepend(msgBox);
-    setTimeout(function () {
-        msgBox.slideUp('fast', function () {
-            $(this).remove();
-        });
-    }, 3000);
-};
-
-// Show the light key
-haste.prototype.lightKey = function () {
-    this.configureKey(['new', 'save']);
-};
-
-// Show the full key
-haste.prototype.fullKey = function () {
-    this.configureKey(['new', 'duplicate', 'twitter', 'raw']);
-};
-
-// Set the key up for certain things to be enabled
-haste.prototype.configureKey = function (enable) {
-    var $this, i = 0;
-    $('#box2 .function').each(function () {
-        $this = $(this);
-        for (i = 0; i < enable.length; i++) {
-            if ($this.hasClass(enable[i])) {
-                $this.addClass('enabled');
-                return true;
-            }
-        }
-        $this.removeClass('enabled');
-    });
-};
-
-// Remove the current document (if there is one)
-// and set up for a new one
-haste.prototype.newDocument = function (hideHistory) {
-    this.$box.hide();
-    this.doc = new haste_document();
-    if (!hideHistory) {
-        window.history.pushState(null, this.appName, '/');
-    }
-    this.setTitle();
-    this.lightKey();
-    this.$textarea.val('').show('fast', function () {
-        this.focus();
-    });
-    this.removeLineNumbers();
-};
-
-// Map of common extensions
-// Note: this list does not need to include anything that IS its extension,
-// due to the behavior of lookupTypeByExtension and lookupExtensionByType
-// Note: optimized for lookupTypeByExtension
-haste.extensionMap = {
-    rb: 'ruby',
-    py: 'python',
-    pl: 'perl',
-    php: 'php',
-    scala: 'scala',
-    go: 'go',
-    xml: 'xml',
-    html: 'xml',
-    htm: 'xml',
-    css: 'css',
-    js: 'javascript',
-    vbs: 'vbscript',
-    lua: 'lua',
-    pas: 'delphi',
-    java: 'java',
-    cpp: 'cpp',
-    cc: 'cpp',
-    m: 'objectivec',
-    vala: 'vala',
-    sql: 'sql',
-    sm: 'smalltalk',
-    lisp: 'lisp',
-    ini: 'ini',
-    diff: 'diff',
-    bash: 'bash',
-    sh: 'bash',
-    tex: 'tex',
-    erl: 'erlang',
-    hs: 'haskell',
-    md: 'markdown',
-    txt: '',
-    coffee: 'coffee',
-    swift: 'swift'
-};
-
-// Look up the extension preferred for a type
-// If not found, return the type itself - which we'll place as the extension
-haste.prototype.lookupExtensionByType = function (type) {
-    for (let key in haste.extensionMap) {
-        if (haste.extensionMap[key] === type) {
-            console.log("Found extension", key, "for type", type);
-            return key;
-        }
-    }
-    return type;
-};
-
-// Look up the type for a given extension
-// If not found, return the extension - which we'll attempt to use as the type
-haste.prototype.lookupTypeByExtension = function (ext) {
-    let result = haste.extensionMap[ext] || ext;
-    console.log("Found type", result, "for extension", ext);
-    return result;
-};
-
-// Add line numbers to the document
-// For the specified number of lines
-haste.prototype.addLineNumbers = function (lineCount) {
-    var h = '';
-    for (var i = 0; i < lineCount; i++) {
-        h += "<a class='linenoitem' id='l" + (i + 1).toString() + "'>" + (i + 1).toString() + "</a>" + '<br/>';
-    }
-    document.body.style.setProperty('--line-number-width', Math.max(3, String(lineCount).length) + 'ch');
-    this.$linenos.html(h);
-};
-
-// Remove the line numbers
-haste.prototype.removeLineNumbers = function () {
+function newDocument(text = '', push = true) {
+    cancelLoad();
+    current = null;
+    mode = 'editing';
+    if (push && location.pathname !== '/') history.pushState(null, '', '/');
+    document.title = 'hastebin';
+    box.hidden = true;
+    code.textContent = '';
+    editor.hidden = false;
+    editor.value = text;
+    resetEditor();
+    linenos.textContent = '>';
     document.body.style.removeProperty('--line-number-width');
-    this.$linenos.html('&gt;');
-};
+    updateControls();
+    editor.focus({preventScroll: true});
+    window.scrollTo(0, 0);
+}
 
-// Load a document and show it
-haste.prototype.loadDocument = function (key) {
-    console.log("LOADING DOCUMENT");
-    // Split the key up
-    var parts = key.split('.', 2);
-    console.log("Loading document", key, "with parts", parts);
-    // Ask for what we want
-    var _this = this;
-    _this.doc = new haste_document();
-    _this.doc.load(parts[0], function (ret) {
-        if (ret) {
-            _this.$code.html(ret.value);
-            _this.setTitle(ret.key);
-            _this.fullKey();
-            _this.$textarea.val('').hide();
-            _this.$box.show().focus();
-            _this.addLineNumbers(ret.lineCount);
-        } else {
-            _this.newDocument();
-        }
-    }, this.lookupTypeByExtension(parts[1]));
-};
+function showDocument(text, key, extension) {
+    current = {text, key, extension};
+    renderDocument(text, extension, code, linenos);
+    mode = 'viewing';
+    document.title = `hastebin - ${key}`;
+    editor.hidden = true;
+    editor.value = '';
+    resetEditor();
+    box.hidden = false;
+    updateControls();
+    box.focus({preventScroll: true});
+    const line = /^#l\d+$/.test(location.hash) && document.getElementById(location.hash.slice(1));
+    if (line) line.scrollIntoView({block: 'center'});
+    else window.scrollTo(0, 0);
+}
 
-// Duplicate the current document - only if locked
-haste.prototype.duplicateDocument = function () {
-    if (this.doc.locked) {
-        var currentData = this.doc.data;
-        this.newDocument();
-        this.$textarea.val(currentData);
+async function navigate() {
+    if (location.pathname === '/') return newDocument('', false);
+    cancelLoad();
+    const requestRevision = revision;
+    const [key, extension] = location.pathname.slice(1).split('.', 2);
+    pendingLoad = new AbortController();
+    mode = 'loading';
+    current = null;
+    editor.hidden = true;
+    box.hidden = false;
+    code.textContent = '';
+    linenos.replaceChildren();
+    updateControls();
+    try {
+        const text = await loadDocument(key, pendingLoad.signal);
+        if (requestRevision === revision) showDocument(text, key, extension?.toLowerCase());
+    } catch (error) {
+        if (requestRevision !== revision || error.name === 'AbortError') return;
+        mode = 'error';
+        notify(error.message);
+        updateControls();
     }
-};
+}
 
-// Lock the current document
-haste.prototype.lockDocument = function () {
-    console.log("LOCKING DOCUMENT");
-    var _this = this;
-    this.doc.save(this.$textarea.val(), $('#delete-after').val(), function (err, ret) {
-        if (err) {
-            _this.showMessage(err.message, 'error');
-        } else if (ret) {
-            _this.$code.html(ret.value);
-            _this.setTitle(ret.key);
-            var file = '/' + ret.key;
-            if (ret.language) {
-                file += '.' + _this.lookupExtensionByType(ret.language);
-            }
-            window.history.pushState(null, _this.appName + '-' + ret.key, file);
-            _this.fullKey();
-            _this.$textarea.val('').hide();
-            _this.$box.show().focus();
-            _this.addLineNumbers(ret.lineCount);
-        }
-    });
-};
-
-haste.prototype.configureButtons = function () {
-    var _this = this;
-    this.buttons = [{
-        $where: $('#box2 .save'), label: 'Save', shortcutDescription: 'control + s', shortcut: function (evt) {
-            return evt.ctrlKey && (evt.keyCode === 83);
-        }, action: function () {
-            if (_this.$textarea.val().replace(/^\s+|\s+$/g, '') !== '') {
-                _this.lockDocument();
-            }
-        }
-    }, {
-        $where: $('#box2 .new'), label: 'New', shortcut: function (evt) {
-            return evt.ctrlKey && evt.keyCode === 78;
-        }, shortcutDescription: 'control + n', action: function () {
-            _this.newDocument(!_this.doc.key);
-        }
-    }, {
-        $where: $('#box2 .duplicate'), label: 'Duplicate & Edit', shortcut: function (evt) {
-            return _this.doc.locked && evt.ctrlKey && evt.keyCode === 68;
-        }, shortcutDescription: 'control + d', action: function () {
-            _this.duplicateDocument();
-        }
-    }, {
-        $where: $('#box2 .raw'), label: 'Just Text', shortcut: function (evt) {
-            return evt.ctrlKey && evt.shiftKey && evt.keyCode === 82;
-        }, shortcutDescription: 'control + shift + r', action: function () {
-            window.location.href = '/raw/' + _this.doc.key;
-        }
-    }, {
-        $where: $('#box2 .twitter'), label: 'Twitter', shortcut: function (evt) {
-            return _this.options.twitter && _this.doc.locked && evt.shiftKey && evt.ctrlKey && evt.keyCode == 84;
-        }, shortcutDescription: 'control + shift + t', action: function () {
-            window.open('https://twitter.com/share?url=' + encodeURI(window.location.href));
-        }
-    }];
-    for (var i = 0; i < this.buttons.length; i++) {
-        this.configureButton(this.buttons[i]);
+async function save() {
+    mode = 'saving';
+    updateControls();
+    const requestRevision = revision;
+    const text = editor.value;
+    try {
+        const key = await saveDocument(text, expiryEnabled ? expiry.value : 'never');
+        if (requestRevision !== revision) return;
+        const extension = detectLanguage(text);
+        history.pushState(null, '', `/${key}.${extension}`);
+        showDocument(text, key, extension);
+    } catch (error) {
+        if (requestRevision !== revision) return;
+        mode = 'editing';
+        notify(error.message);
+        updateControls();
     }
-};
+}
 
-haste.prototype.configureButton = function (options) {
-    // Handle the click action
-    options.$where.on('click', function (evt) {
-        evt.preventDefault();
-        if (!options.clickDisabled && $(this).hasClass('enabled')) {
-            options.action();
-        }
-    });
-    // Show the label
-    options.$where.on('mouseenter', function () {
-        $('#box3 .label').text(options.label);
-        $('#box3 .shortcut').text(options.shortcutDescription || '');
-        $('#box3').show();
-        $(this).append($('#pointer').remove().show());
-    });
-    // Hide the label
-    options.$where.on('mouseleave', function () {
-        $('#box3').hide();
-        $('#pointer').hide();
-    });
-};
+function act(action) {
+    const button = buttons.find(button => button.dataset.action === action);
+    if (!button || button.disabled) return;
+    if (action === 'new') newDocument();
+    if (action === 'save') void save();
+    if (action === 'duplicate') newDocument(current.text);
+    if (action === 'raw') location.assign(`/raw/${encodeURIComponent(current.key)}`);
+}
 
-// Configure keyboard shortcuts for the textarea
-haste.prototype.configureShortcuts = function () {
-    var _this = this;
-    $(document.body).on('keydown', function (evt) {
-        var button;
-        for (var i = 0; i < _this.buttons.length; i++) {
-            button = _this.buttons[i];
-            if (button.shortcut && button.shortcut(evt)) {
-                evt.preventDefault();
-                button.action();
-                return;
-            }
-        }
-    });
-};
+function updateToolbar() {
+    const hidden = mobile.matches && collapsed;
+    toolbar.classList.toggle('is-collapsed', hidden);
+    toolbar.inert = hidden;
+    document.body.classList.toggle('toolbar-collapsed', hidden);
+    toggle.setAttribute('aria-expanded', String(!hidden));
+    toggle.setAttribute('aria-label', hidden ? 'Show paste controls' : 'Hide paste controls');
+}
 
-///// Tab behavior in the textarea - 2 spaces per tab
-$(function () {
-
-    $('textarea').on('keydown', function (evt) {
-        if (evt.keyCode === 9) {
-            evt.preventDefault();
-            var myValue = '  ';
-            // http://stackoverflow.com/questions/946534/insert-text-into-textarea-with-jquery
-            // For browsers like Internet Explorer
-            if (document.selection) {
-                this.focus();
-                var sel = document.selection.createRange();
-                sel.text = myValue;
-                this.focus();
-            }
-            // Mozilla and Webkit
-            else if (this.selectionStart || this.selectionStart == '0') {
-                var startPos = this.selectionStart;
-                var endPos = this.selectionEnd;
-                var scrollTop = this.scrollTop;
-                this.value = this.value.substring(0, startPos) + myValue + this.value.substring(endPos, this.value.length);
-                this.focus();
-                this.selectionStart = startPos + myValue.length;
-                this.selectionEnd = startPos + myValue.length;
-                this.scrollTop = scrollTop;
-            } else {
-                this.value += myValue;
-                this.focus();
-            }
-        }
-    });
-
+for (const button of buttons) button.addEventListener('click', () => act(button.dataset.action));
+editor.addEventListener('input', updateControls);
+toggle.addEventListener('click', () => {
+    collapsed = !collapsed;
+    updateToolbar();
 });
+mobile.addEventListener('change', updateToolbar);
+window.addEventListener('popstate', navigate);
+document.addEventListener('keydown', event => {
+    if (event.isComposing || event.altKey) return;
+    if (event.key === 'Escape' && mobile.matches) {
+        collapsed = true;
+        updateToolbar();
+        toggle.focus({preventScroll: true});
+    }
+    if (!(event.ctrlKey || event.metaKey)) return;
+    const key = event.key.toLowerCase();
+    const action = event.shiftKey ? (key === 'r' ? 'raw' : null) : {s: 'save', n: 'new', d: 'duplicate'}[key];
+    if (action) {
+        event.preventDefault();
+        act(action);
+    }
+});
+
+
+function start() {
+    updateToolbar();
+    void getConfig().then(config => {
+        expiryEnabled = config.delete_after_enabled === true;
+        document.querySelector('#delete-after-control').hidden = !expiryEnabled;
+        updateControls();
+    }).catch(() => notify('Unable to load paste settings. New pastes will not expire.'));
+    void navigate();
+}
+
+document.querySelector('#highlighter').addEventListener('load', () => {
+    if (mode === 'viewing') renderDocument(current.text, current.extension, code, linenos);
+});
+start();

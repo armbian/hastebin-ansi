@@ -9,3 +9,6 @@ data
 .github
 .idea
 config.json
+
+package*.json
+eslint.config.js

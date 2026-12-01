@@ -29,7 +29,7 @@ Armbian Hastebin is a lightweight pastebin server written in Go with ANSI color 
 - **Observability**: `prometheus/client_golang`, `rs/zerolog`
 - **Testing**: `stretchr/testify`, `testcontainers-go` (including the MinIO module)
 - **Config**: `go.yaml.in/yaml/v3`
-- **Front-end assets**: static HTML/CSS/JS under `static/`, embedded into the binary via `static/static.go`
+- **Front-end assets**: native JavaScript modules and static HTML/CSS under `static/`, embedded into the binary via `static/static.go`; no jQuery or frontend build step
 - **Container**: multi-stage `Dockerfile` (Alpine builder → `gcr.io/distroless/static:nonroot`)
 
 ## Quick Start
@@ -66,6 +66,17 @@ go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 ```
 
 CI reads the Go version from `go.mod`. GitHub Actions use explicit version tags, and Dependabot checks Go modules, Docker images, and CI actions weekly. The `x/crypto` version includes the upstream fix for [GO-2026-5932](https://pkg.go.dev/vuln/GO-2026-5932).
+
+Frontend linting uses Node.js 24+ and development-only dependencies:
+
+```bash
+npm ci
+npm run lint
+```
+
+ESLint checks production JavaScript and configuration, and rejects deprecated APIs such as `execCommand` and `substr`. CI runs the same lint command. Node.js is not needed to build or run the production application. The editor uses `setRangeText` with bounded undo/redo history stored as changed ranges.
+
+The frontend keeps API requests in `api.js`, rendering in `renderer.js`, and UI/navigation in `application.js`. Existing extensionless links use ANSI rendering; unsupported languages or an unavailable highlighter fall back to plain text. A slow highlighter never blocks the editor; supported syntax is applied when it becomes available. Saved documents use the same renderer as reloaded documents. Auto-detection is skipped above 100,000 characters to avoid blocking on large logs. Standard ANSI background colors remain disabled to preserve the paste theme.
 
 Run allocation and throughput benchmarks:
 
