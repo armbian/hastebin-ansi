@@ -46,6 +46,18 @@ docker compose up -d --build
 
 The application listens on `http://localhost:7777` by default. Paste files are persisted under `./data` (see `docker-compose.yaml`).
 
+The `environment` section in `docker-compose.yaml` lists supported overrides as commented examples. Uncomment the settings you need; environment variables take precedence over `config.yaml`.
+
+For file storage, `STORAGE_COMPRESSION=none`, `gzip`, or `zstd` controls newly written pastes. Existing files in all three formats remain readable. To also compress existing uncompressed pastes, back up `./data`, stop the service, and run the migration tool on the host with Go installed and write access to the data directory:
+
+```bash
+docker compose stop haste-server
+go run ./scripts/compress -dir ./data -compression zstd
+docker compose up -d
+```
+
+Use `-compression gzip` for gzip output. The script replaces extensionless paste files with `.zst` or `.gz` files and leaves `.expires` metadata in place. Set `STORAGE_COMPRESSION` to the desired format before restarting so new pastes use it too.
+
 Static assets are embedded in the Go binary, so rebuild the image after changing the UI. If the browser still serves an old JavaScript or CSS asset, use a hard refresh (`Ctrl+Shift+R`).
 
 ### Local development
@@ -180,6 +192,7 @@ Most YAML values can be overridden with environment variables:
 
 ```text
 HOST, PORT, KEY_LENGTH, MAX_LENGTH, STATIC_MAX_AGE
+RECOMPRESS_STATIC_ASSETS
 KEY_GENERATOR
 STORAGE_TYPE, STORAGE_HOST, STORAGE_PORT, STORAGE_USERNAME,
 STORAGE_PASSWORD, STORAGE_DATABASE, STORAGE_BUCKET,

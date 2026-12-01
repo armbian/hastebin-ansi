@@ -3,8 +3,57 @@ services:
     build: .
     user: "65532:65532"
     environment:
+      # Environment variables override config.yaml. Uncomment options as needed.
+      # HTTP server and paste limits (PORT must match the container port below).
+      # - HOST=0.0.0.0
+      # - PORT=7777
+      # - KEY_LENGTH=10
+      # - KEY_GENERATOR=phonetic # phonetic or random
+      # - MAX_LENGTH=4000000 # bytes
+      # - STATIC_MAX_AGE=3
+      # - RECOMPRESS_STATIC_ASSETS=false
+
+      # Storage backends: file, redis, memcached, mongodb, postgres, s3.
       - STORAGE_TYPE=file
       - STORAGE_FILE_PATH=/app/pastes
+      # File compression: none, gzip, zstd. Applies to newly written pastes;
+      # existing uncompressed, gzip, and zstd files remain readable.
+      # - STORAGE_COMPRESSION=zstd
+      # Optional migration from uncompressed file storage (run on the host,
+      # with Go installed and write access to ./data; back up ./data first):
+      #   docker compose stop haste-server
+      #   go run ./scripts/compress -dir ./data -compression zstd
+      #   docker compose up -d
+      # Use -compression gzip for gzip. The script replaces extensionless paste
+      # files with compressed files; .expires metadata is preserved.
+
+      # Connection settings for the selected backend; use its actual port.
+      # - STORAGE_HOST=redis
+      # - STORAGE_PORT=6379
+      # - STORAGE_USERNAME=hastebin
+      # - STORAGE_PASSWORD=change-me
+      # - STORAGE_DATABASE=hastebin # MongoDB or PostgreSQL
+      # - STORAGE_BUCKET=hastebin # S3
+      # - STORAGE_AWS_REGION=us-east-1 # S3
+
+      # Rate limiting window is in seconds.
+      # - RATE_LIMITING_ENABLE=true
+      # - RATE_LIMITING_LIMIT=500
+      # - RATE_LIMITING_WINDOW=15
+      # Keep 0 for direct public access; set only behind trusted proxies
+      # that overwrite client-IP headers (e.g. 1 for one reverse proxy).
+      # - RATE_LIMITING_TRUSTED_PROXY_COUNT=0
+      # - DELETE_AFTER_ENABLE=true
+
+      # Logging levels: trace, debug, info, warn, error, fatal, panic, disabled.
+      # - LOGGING_LEVEL=info
+      # - LOGGING_COLORIZE=true
+
+      # Extra static documents: DOCUMENTS_<key>=<container path>.
+      # Mount the corresponding file in volumes before enabling it.
+      # - DOCUMENTS_help=/app/help.md
+      # Global expiration and the random key_space are configured in config.yaml;
+      # they do not have environment variable overrides.
     cap_drop:
       - ALL
     security_opt:
