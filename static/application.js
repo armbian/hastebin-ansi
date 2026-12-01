@@ -248,12 +248,14 @@ haste.prototype.addLineNumbers = function (lineCount) {
     for (var i = 0; i < lineCount; i++) {
         h += "<a class='linenoitem' id='l" + (i + 1).toString() + "'>" + (i + 1).toString() + "</a>" + '<br/>';
     }
-    $('#linenos').html(h);
+    document.body.style.setProperty('--line-number-width', Math.max(3, String(lineCount).length) + 'ch');
+    this.$linenos.html(h);
 };
 
 // Remove the line numbers
 haste.prototype.removeLineNumbers = function () {
-    $('#linenos').html('&gt;');
+    document.body.style.removeProperty('--line-number-width');
+    this.$linenos.html('&gt;');
 };
 
 // Load a document and show it
