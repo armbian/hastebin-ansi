@@ -7,7 +7,7 @@
 
 ## Purpose of This Repository
 
-Armbian Hastebin is a lightweight pastebin server written in Go with ANSI color rendering. It began as a fork of [haste-server](https://github.com/shykes/haste-server), was migrated from Node.js to Go, and supports several storage backends for saving pastes.
+Armbian Hastebin is a lightweight pastebin server written in Go with ANSI color rendering. It began as a fork of [haste-server](https://github.com/shykes/haste-server), was migrated from Node.js to Go, and supports several storage backends for persisting pastes. It powers [paste.armbian.com](https://paste.armbian.com).
 
 ## Features
 
@@ -22,7 +22,7 @@ Armbian Hastebin is a lightweight pastebin server written in Go with ANSI color 
 
 ## Built With
 
-- **Go** (`go.mod` module `github.com/armbian/ansi-hastebin`, targeting Go 1.27.4) — application code in `cmd/`, `handler/`, `config/`, and `internal/`
+- **Go** (`go.mod` module `github.com/armbian/ansi-hastebin`, targeting Go 1.27.4) — application code lives in `cmd/`, `handler/`, `config/`, and `internal/`
 - **HTTP router**: [`go-chi/chi`](https://github.com/go-chi/chi) with [`go-chi/httprate`](https://github.com/go-chi/httprate) for rate limiting
 - **Storage clients**: `redis/go-redis`, `bradfitz/gomemcache`, `mongo-driver`, `jackc/pgx`, `aws-sdk-go-v2` (S3)
 - **Compression**: `klauspost/compress` (gzip, zstd)
@@ -60,7 +60,7 @@ Use `-compression gzip` for gzip output. The script replaces extensionless paste
 
 Static assets are embedded in the Go binary, so rebuild the image after changing the UI. If the browser still serves an old JavaScript or CSS asset, use a hard refresh (`Ctrl+Shift+R`).
 
-### Local development
+### Local Development
 
 Go 1.27.4 or newer is required (per `go.mod`).
 
@@ -77,14 +77,12 @@ go mod verify
 go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 ```
 
-Storage integration tests use the `integration` build tag and require Docker. Coverage is scoped to application packages so Go files shipped in `node_modules` do not distort the report:
+Storage integration tests use the `integration` build tag and require Docker:
 
 ```bash
 go test -race -tags=integration -coverprofile=coverage.out ./cmd ./config ./handler ./internal/... ./scripts/... ./static
 go tool cover -func=coverage.out
 ```
-
-CI reads the Go version from `go.mod`. GitHub Actions use explicit version tags, and Dependabot checks Go modules, Docker images, and CI actions weekly. The `x/crypto` version includes the upstream fix for [GO-2026-5932](https://pkg.go.dev/vuln/GO-2026-5932).
 
 Frontend linting uses Node.js 24+ and development-only dependencies:
 
@@ -93,9 +91,9 @@ npm ci
 npm run lint
 ```
 
-ESLint checks production JavaScript and configuration, and rejects deprecated APIs such as `execCommand` and `substr`. CI runs the same lint command. Node.js is not needed to build or run the production application. The editor uses `setRangeText` with bounded undo/redo history stored as changed ranges.
+ESLint checks production JavaScript and configuration, and rejects deprecated APIs such as `execCommand` and `substr`. Node.js is not needed to build or run the production application.
 
-The frontend keeps API requests in `api.js`, rendering in `renderer.js`, and UI/navigation in `application.js`. Existing extensionless links use ANSI rendering; unsupported languages or an unavailable highlighter fall back to plain text. A slow highlighter never blocks the editor; supported syntax is applied when it becomes available. Saved documents use the same renderer as reloaded documents. Auto-detection is skipped above 100,000 characters to avoid blocking on large logs. Standard ANSI background colors remain disabled to preserve the paste theme.
+The frontend keeps API requests in `static/api.js`, rendering in `static/renderer.js`, and UI/navigation in `static/application.js`. Existing extensionless links use ANSI rendering; unsupported languages or an unavailable highlighter fall back to plain text. A slow highlighter never blocks the editor. Auto-detection is skipped above 100,000 characters to avoid blocking on large logs. Standard ANSI background colors remain disabled to preserve the paste theme.
 
 Run allocation and throughput benchmarks:
 
@@ -103,11 +101,11 @@ Run allocation and throughput benchmarks:
 go test -run '^$' -bench . -benchmem -count=6 ./handler ./internal/storage ./internal/keygenerator
 ```
 
-HTTP benchmarks cover create, raw, JSON, and log routes with 1 KiB, 64 KiB, and 4 MiB payloads. File benchmarks cover compression and cleanup scans over live pastes. S3 benchmarks use a local HTTP server and report requests per read without requiring Docker. Compare repeated runs with `benchstat before.txt after.txt`; do not treat noisy single-run timings as improvements.
+HTTP benchmarks cover create, raw, JSON, and log routes with 1 KiB, 64 KiB, and 4 MiB payloads. File benchmarks cover compression and cleanup scans. S3 benchmarks use a local HTTP server and do not require Docker. Compare repeated runs with `benchstat before.txt after.txt`.
 
-Zstd reuses encoders through `sync.Pool` and shares a concurrency-safe bulk decoder to avoid per-request setup; returned data remains owned by each caller. Existing streaming-compressed files remain readable. S3 reads use the metadata already returned by GET instead of sending an extra HEAD request.
+Zstd reuses encoders through `sync.Pool` and shares a concurrency-safe bulk decoder; returned data remains owned by each caller. S3 reads use the metadata already returned by GET instead of sending an extra HEAD request.
 
-Fixed delete-after deadlines are enforced on reads and are not refreshed by access. File cleanup keeps unread expired data inaccessible even before the next sweep. The file backend writes files directly without a global storage lock; keys are exposed after writing completes. It assumes one cleanup worker and no concurrent overwrites or reuse of the same key. A read that passed the deadline check may finish while that paste expires; a read racing deletion may return not found. Redis and Memcached records created by older versions lack the new fixed-expiry marker; when global sliding expiration is enabled, those existing records may retain legacy refresh behavior until they expire or are rewritten.
+Fixed delete-after deadlines are enforced on reads and are not refreshed by access. File cleanup keeps unread expired data inaccessible even before the next sweep. The file backend writes files directly without a global storage lock and assumes a single cleanup worker with no concurrent overwrites. Redis and Memcached records created by older versions lack the new fixed-expiry marker and, with global sliding expiration enabled, may retain legacy refresh behavior until they expire or are rewritten.
 
 ## Configuration
 
@@ -146,7 +144,7 @@ documents:
     path: "./about.md"
 ```
 
-### Main settings
+### Main Settings
 
 | Key | Description |
 |---|---|
@@ -155,120 +153,71 @@ documents:
 | `key_generator` | `phonetic` or `random`. |
 | `key_space` | Character set used only by the `random` generator. |
 | `max_length` | Maximum accepted paste-body size in bytes. |
-| `expiration` | Default backend TTL in seconds. `0` disables it. |
-| `documents` | Permanent static documents loaded at startup. |
+| `storage.type` | One of `file`, `redis`, `memcached`, `mongodb`, `postgres`, `s3`. |
+| `storage.file_path` | Directory for the `file` backend. |
+| `storage.compression` | `none`, `gzip`, or `zstd` for newly written file pastes. |
+| `delete_after.enable` | Honor per-paste `X-Delete-After` lifetimes. |
+| `rate_limiting.*` | Enable and tune IP-based rate limiting. |
+| `logging.level` | zerolog level: `trace`, `debug`, `info`, `warn`, `error`, `fatal`, `panic`, `disabled`. |
+| `documents` | Static documents served at `/<key>` (see `about.md`). |
 
-### Storage settings
+Environment variables such as `STORAGE_TYPE`, `STORAGE_FILE_PATH`, `STORAGE_COMPRESSION`, `RATE_LIMITING_LIMIT`, `LOGGING_LEVEL`, and `DOCUMENTS_<key>` override the YAML file; see `docker-compose.yaml` for the full set of supported keys.
 
-Supported `storage.type` values: `file`, `redis`, `memcached`, `mongodb`, `postgres`, and `s3`.
+## Usage
 
-| Field | Used by |
-|---|---|
-| `file_path` | `file` |
-| `compression` | `file`; `none`, `gzip`, or `zstd` |
-| `host`, `port` | Redis, Memcached, MongoDB, PostgreSQL, and S3 endpoint |
-| `username`, `password` | Redis, MongoDB, PostgreSQL, and S3 |
-| `database` | MongoDB and PostgreSQL |
-| `bucket`, `aws_region` | S3 |
-
-The PostgreSQL table and required migrations are created during startup.
-
-### Rate limiting and proxies
-
-`trusted_proxy_count: 0` is the safe default: the rate-limit key uses the direct TCP peer IP and ignores client-provided `X-Forwarded-For` headers.
-
-If the service is behind a known number of trusted reverse proxies (for example one Nginx or Traefik proxy):
-
-```yaml
-rate_limiting:
-  trusted_proxy_count: 1
-```
-
-Only configure this when those proxies reliably overwrite and forward client-IP headers.
-
-### Environment variables
-
-Most YAML values can be overridden with environment variables:
-
-```text
-HOST, PORT, KEY_LENGTH, MAX_LENGTH, STATIC_MAX_AGE
-RECOMPRESS_STATIC_ASSETS
-KEY_GENERATOR
-STORAGE_TYPE, STORAGE_HOST, STORAGE_PORT, STORAGE_USERNAME,
-STORAGE_PASSWORD, STORAGE_DATABASE, STORAGE_BUCKET,
-STORAGE_AWS_REGION, STORAGE_FILE_PATH, STORAGE_COMPRESSION
-LOGGING_LEVEL, LOGGING_COLORIZE
-RATE_LIMITING_ENABLE, RATE_LIMITING_LIMIT, RATE_LIMITING_WINDOW,
-RATE_LIMITING_TRUSTED_PROXY_COUNT
-DELETE_AFTER_ENABLE
-```
-
-Additional static documents can be added as `DOCUMENTS_<key>=<path>`.
-
-## API
-
-| Operation | Endpoint | Response |
-|---|---|---|
-| Create a paste | `POST /documents` | `{ "key": "...", "expires_at": "..." }` |
-| Haste-client-compatible upload | `PUT /log` or `POST /log` | Direct URL |
-| Read a paste | `GET /documents/{key}` | `{ "key": "...", "data": "..." }` |
-| Read raw content | `GET /raw/{key}` | `text/plain` |
-| Health check | `GET /health` | `200 OK` |
-| Metrics | `GET /metrics` | Prometheus metrics |
-
-Paste creation accepts a plain-text request body or a `multipart/form-data` request with a `data` field.
-
-### Delete after
-
-Enable the feature with `delete_after.enable: true`. API clients can provide an `X-Delete-After` header:
+Upload a log file and receive a shareable URL:
 
 ```bash
-curl -X POST http://localhost:7777/documents \
-  -H 'Content-Type: text/plain' \
-  -H 'X-Delete-After: 1h' \
-  --data 'temporary paste'
+curl --data-binary @build.log https://paste.armbian.com/log
 ```
 
-The value uses Go duration syntax: `10m`, `1h`, `24h`, or `168h`. The maximum is 30 days. `never`, or omitting the header, creates a permanent paste.
+Pipe command output directly:
 
-- Redis and Memcached use native TTL support.
-- MongoDB uses a TTL index.
-- PostgreSQL stores a fixed expiry timestamp.
-- The file backend stores `.expires` metadata and cleans expired pastes at startup and every 10 minutes.
-- S3 stores expiry metadata and deletes an expired object when it is read. Configure an S3 bucket lifecycle policy to remove expired objects that are never read.
+```bash
+some-command 2>&1 | curl --data-binary @- https://paste.armbian.com/log
+```
 
-When `delete_after.enable: false`, the UI selector is hidden and API requests with `X-Delete-After` return `403`.
+Create a paste that expires after one hour (when delete-after is enabled):
+
+```bash
+curl -H 'X-Delete-After: 1h' --data-binary @build.log https://paste.armbian.com/log
+```
+
+See [`about.md`](about.md) for end-user documentation and keyboard shortcuts.
 
 ## Repository Layout
 
-```text
-cmd/                    # Application entry point (main.go)
-config/                 # YAML/env configuration loader
-handler/                # HTTP handlers for documents
-internal/keygenerator/  # Random and phonetic key generators
-internal/server/        # HTTP server wiring
-internal/storage/       # Backends: file, redis, memcached, mongodb, postgres, s3
-internal/unsafeconv/    # Internal conversion helper
-static/                 # Embedded UI assets (HTML/CSS/JS/images)
-scripts/compress/       # Auxiliary Go tool
-Dockerfile
-docker-compose.yaml
-config.yaml
-about.md
+```
+cmd/              Application entry point (main.go)
+config/           Configuration loading and tests
+handler/          HTTP handlers for documents
+internal/
+  keygenerator/   Random and phonetic key generators
+  server/         HTTP server wiring
+  storage/        File, Redis, Memcached, MongoDB, Postgres, S3 backends
+  unsafeconv/     Internal string/byte conversion helpers
+scripts/compress/ Offline migration tool for existing file pastes
+static/           Embedded frontend (HTML, CSS, JS, images)
+Dockerfile        Multi-stage build to a Distroless image
+docker-compose.yaml  Example deployment
+config.yaml       Default configuration
+about.md          User-facing help document
 ```
 
 ## Continuous Integration
 
-For an overview of this repository's CI workflows and their current status, see the Armbian CI dashboard:
+Build, test, lint, and image-publishing workflows run on GitHub Actions. For an up-to-date overview of this repository's pipelines, see:
 
 <https://actions.armbian.com/?repo=hastebin-ansi>
 
 ## License
 
-Licensed under the **GNU Affero General Public License v3.0**. See [`LICENSE`](LICENSE) for the full text.
+Licensed under the GNU Affero General Public License v3.0. See [LICENSE](LICENSE).
+
+Original Haste code by John Crepezzi; original key design by Brian Dawson. Adapted and maintained for Armbian Paste by the Armbian Community.
 
 ## Related Links
 
-- Armbian: <https://www.armbian.com>
+- Armbian website: <https://www.armbian.com>
 - Armbian documentation: <https://docs.armbian.com>
-- Upstream inspiration: [haste-server](https://github.com/shykes/haste-server), [haste-client](https://github.com/seejohnrun/haste-client)
+- Public instance: <https://paste.armbian.com>
