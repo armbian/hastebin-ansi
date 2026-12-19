@@ -1,4 +1,5 @@
-FROM golang:1.27.5-alpine AS builder
+# Always the latest stable Go: scheduled builds pick up toolchain fixes (go.mod sets the minimum)
+FROM golang:alpine AS builder
 
 WORKDIR /src
 
