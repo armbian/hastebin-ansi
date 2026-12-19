@@ -5,17 +5,53 @@ on:
   push:
     branches: [ "main" ]
   schedule:
-    - cron: '0 3 * * 1' # Weekly, Mondays at 03:00 UTC; tagged only with a YYYYMMDD-HHMM timestamp
+    - cron: '0 3 * * 1' # Weekly, Mondays at 03:00 UTC
 
 permissions:
   contents: read
 
+# Every build is tagged with a YYYYMMDD-HHMM (UTC) timestamp; push/dispatch builds also move :latest.
+# Each platform is built natively on its own GitHub-hosted runner and pushed by digest; the merge job
+# then creates the multi-arch manifest list with the final tags.
+
 jobs:
-  docker:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.vars.outputs.image }}
+      tags: ${{ steps.vars.outputs.tags }}
+    steps:
+      - name: Compute image name and tags
+        id: vars
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ansi-hastebin"
+          tags="${image}:$(date -u +%Y%m%d-%H%M)"
+          if [[ "${EVENT_NAME}" != "schedule" ]]; then
+            tags="${tags} ${image}:latest"
+          fi
+          echo "Image: ${image}"
+          echo "Tags: ${tags}"
+          echo "image=${image}" >> "${GITHUB_OUTPUT}"
+          echo "tags=${tags}" >> "${GITHUB_OUTPUT}"
+
+  build:
+    needs: prepare
     permissions:
       contents: read
       packages: write
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
 
       - name: Checkout
@@ -23,25 +59,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Compute image tags
-        id: tags
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ansi-hastebin"
-          if [[ "${EVENT_NAME}" == "schedule" ]]; then
-            tags="${image}:$(date -u +%Y%m%d-%H%M)"
-          else
-            tags="${image}:latest,${image}:0.0.9" # @TODO: read from package.json
-          fi
-          echo "Tags: ${tags}"
-          echo "tags=${tags}" >> "${GITHUB_OUTPUT}"
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4.4.0
-
       - name: Set up Docker Buildx
-        id: buildx
         uses: docker/setup-buildx-action@v4.4.1
 
       - name: Docker Login to GitHub Container Registry
@@ -51,16 +69,15 @@ jobs:
           username: ${{ github.repository_owner }} # github username or org
           password: ${{ secrets.GITHUB_TOKEN }}    # github actions builtin token. repo has to have pkg access.
 
-      - name: Build and push
-        id: docker_build
+      - name: Build and push by digest
+        id: build
         uses: docker/build-push-action@v7.4.0
         with:
           context: .
           file: ./Dockerfile
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ matrix.platform }}
           pull: true # avoid bitrot with repeated cache hits
-          push: true
-          tags: ${{ steps.tags.outputs.tags }}
+          outputs: type=image,name=${{ needs.prepare.outputs.image }},push-by-digest=true,name-canonical=true,push=true
           no-cache: ${{ github.event_name == 'schedule' }} # scheduled builds start from scratch
           labels: |
             org.opencontainers.image.title=ansi-hastebin
@@ -69,5 +86,72 @@ jobs:
             org.opencontainers.image.source=${{ github.event.repository.clone_url }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=${{ github.event.repository.license.spdx_id }}
-          cache-from: type=gha # all-automatic Github Actions caching
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=build-${{ matrix.arch }} # all-automatic Github Actions caching
+          cache-to: type=gha,scope=build-${{ matrix.arch }},mode=max
+
+      - name: Export digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/digests"
+          touch "${RUNNER_TEMP}/digests/${DIGEST#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: digests-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    needs: [ prepare, build ]
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-latest
+    steps:
+
+      - name: Download digests
+        uses: actions/download-artifact@v8.0.2
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+
+      - name: Docker Login to GitHub Container Registry
+        uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create and push multi-arch manifest list
+        working-directory: ${{ runner.temp }}/digests
+        env:
+          IMAGE: ${{ needs.prepare.outputs.image }}
+          TAGS: ${{ needs.prepare.outputs.tags }}
+          DESCRIPTION: ${{ github.event.repository.description }}
+          SOURCE: ${{ github.event.repository.clone_url }}
+          LICENSE: ${{ github.event.repository.license.spdx_id }}
+        run: |
+          tag_args=()
+          for tag in ${TAGS}; do tag_args+=(--tag "${tag}"); done
+          sources=()
+          for digest in *; do sources+=("${IMAGE}@sha256:${digest}"); done
+          docker buildx imagetools create "${tag_args[@]}" \
+            --annotation "index:org.opencontainers.image.title=ansi-hastebin" \
+            --annotation "index:org.opencontainers.image.description=${DESCRIPTION}" \
+            --annotation "index:org.opencontainers.image.source=${SOURCE}" \
+            --annotation "index:org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --annotation "index:org.opencontainers.image.licenses=${LICENSE}" \
+            "${sources[@]}"
+
+      - name: Inspect image
+        env:
+          TAGS: ${{ needs.prepare.outputs.tags }}
+        run: |
+          for tag in ${TAGS}; do docker buildx imagetools inspect "${tag}"; done
