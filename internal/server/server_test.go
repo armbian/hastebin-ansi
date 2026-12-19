@@ -47,7 +47,7 @@ func TestServerRoutes(t *testing.T) {
 		{"paste fallback", "/example.yaml", "text/html", "<!doctype html>"},
 		{"module", "/api.js", "javascript", "export"},
 		{"stylesheet", "/application.css", "text/css", ":root"},
-		{"default theme", "/theme.css", "text/css", "Solarized"},
+		{"default theme", "/theme.css", "text/css", "Fira Code"},
 		{"metrics", "/metrics", "text/plain", "go_goroutines"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -193,8 +193,8 @@ func TestThemeSelection(t *testing.T) {
 	for _, tc := range []struct{ name, theme, body string }{
 		{"solarized", "solarized", "Solarized"},
 		{"classic", "classic", "Fira Code"},
-		{"unknown falls back to default", "nope", "Solarized"},
-		{"path traversal falls back to default", "../index", "Solarized"},
+		{"unknown falls back to default", "nope", "Fira Code"},
+		{"path traversal falls back to default", "../index", "Fira Code"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

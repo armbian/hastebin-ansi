@@ -7,7 +7,7 @@ import (
 )
 
 func TestThemePath(t *testing.T) {
-	require.Equal(t, "themes/solarized.css", ThemePath(""))
+	require.Equal(t, "themes/classic.css", ThemePath(""))
 	require.Equal(t, "themes/solarized.css", ThemePath("solarized"))
 	require.Equal(t, "themes/classic.css", ThemePath("classic"))
 	require.Empty(t, ThemePath("nope"))
