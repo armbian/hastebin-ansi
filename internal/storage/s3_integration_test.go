@@ -22,7 +22,7 @@ func setupMinio(t *testing.T) (string, int, func()) {
 	ctx := context.Background()
 
 	c, err := minio.Run(ctx,
-		"docker.io/minio/minio",
+		"cgr.dev/chainguard/minio:latest",
 		minio.WithUsername(minioUser),
 		minio.WithPassword(minioPass),
 	)
