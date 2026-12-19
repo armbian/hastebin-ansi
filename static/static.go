@@ -10,7 +10,7 @@ import (
 var StaticFS embed.FS
 
 // DefaultTheme is used when no theme is configured.
-const DefaultTheme = "solarized"
+const DefaultTheme = "classic"
 
 // ThemePath returns the embedded stylesheet of a theme, or "" if there is none.
 func ThemePath(name string) string {

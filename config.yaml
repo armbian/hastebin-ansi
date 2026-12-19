@@ -6,7 +6,7 @@ static_max_age: 3
 expiration: 0
 recompress_static_assets: false
 key_generator: "phonetic"
-theme: "solarized" # solarized or classic
+theme: "classic" # classic or solarized
 
 delete_after:
   enable: true

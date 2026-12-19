@@ -113,7 +113,7 @@ type Config struct {
 	KeyGenerator string `yaml:"key_generator"`
 
 	// Theme is the frontend theme to use
-	// Available themes are: "solarized", "classic"
+	// Available themes are: "classic" (default), "solarized"
 	Theme string `yaml:"theme"`
 
 	// Storage is the storage backend to use
@@ -139,7 +139,7 @@ var DefaultConfig = &Config{
 	StaticMaxAge:           3,
 	RecompressStaticAssets: false,
 	KeyGenerator:           "phonetic",
-	Theme:                  "solarized",
+	Theme:                  "classic",
 	Storage: StorageConfig{
 		Type:        "file",
 		FilePath:    "data",
