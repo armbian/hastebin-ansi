@@ -47,6 +47,7 @@ func TestServerRoutes(t *testing.T) {
 		{"paste fallback", "/example.yaml", "text/html", "<!doctype html>"},
 		{"module", "/api.js", "javascript", "export"},
 		{"stylesheet", "/application.css", "text/css", ":root"},
+		{"default theme", "/theme.css", "text/css", "Solarized"},
 		{"metrics", "/metrics", "text/plain", "go_goroutines"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -186,4 +187,23 @@ func TestShutdownDrainsRequestsBeforeClosingStorage(t *testing.T) {
 	}
 	s.Shutdown(context.Background())
 	require.EqualValues(t, 1, store.closed.Load(), "shutdown must be idempotent")
+}
+
+func TestThemeSelection(t *testing.T) {
+	for _, tc := range []struct{ name, theme, body string }{
+		{"solarized", "solarized", "Solarized"},
+		{"classic", "classic", "Fira Code"},
+		{"unknown falls back to default", "nope", "Solarized"},
+		{"path traversal falls back to default", "../index", "Solarized"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := newTestServer(t, &config.Config{Theme: tc.theme})
+			rec := httptest.NewRecorder()
+			s.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/theme.css", nil))
+			require.Equal(t, http.StatusOK, rec.Code)
+			require.Contains(t, rec.Header().Get("Content-Type"), "text/css")
+			require.Contains(t, rec.Body.String(), tc.body)
+		})
+	}
 }

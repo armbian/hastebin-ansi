@@ -13,12 +13,16 @@ import (
 	"github.com/armbian/ansi-hastebin/internal/keygenerator"
 	"github.com/armbian/ansi-hastebin/internal/server"
 	"github.com/armbian/ansi-hastebin/internal/storage"
+	"github.com/armbian/ansi-hastebin/static"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )
 
 func handleConfig(location string) (*config.Config, storage.Storage, keygenerator.KeyGenerator) {
 	cfg := config.NewConfig(location)
+	if static.ThemePath(cfg.Theme) == "" {
+		log.Fatal().Str("theme", cfg.Theme).Msg("Unknown theme")
+	}
 	exp := time.Duration(cfg.Expiration) * time.Second
 
 	var pasteStorage storage.Storage

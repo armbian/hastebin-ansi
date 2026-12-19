@@ -112,6 +112,10 @@ type Config struct {
 	// Available key generators are: "random", "phonetic"
 	KeyGenerator string `yaml:"key_generator"`
 
+	// Theme is the frontend theme to use
+	// Available themes are: "solarized", "classic"
+	Theme string `yaml:"theme"`
+
 	// Storage is the storage backend to use
 	// Available storage backends are: "redis", "file", "memcached", "mongodb", "s3", "postgres"
 	Storage StorageConfig `yaml:"storage"`
@@ -135,6 +139,7 @@ var DefaultConfig = &Config{
 	StaticMaxAge:           3,
 	RecompressStaticAssets: false,
 	KeyGenerator:           "phonetic",
+	Theme:                  "solarized",
 	Storage: StorageConfig{
 		Type:        "file",
 		FilePath:    "data",
@@ -213,6 +218,10 @@ func NewConfig(configFile string) *Config {
 
 	if keyGenerator := os.Getenv("KEY_GENERATOR"); keyGenerator != "" {
 		cfg.KeyGenerator = keyGenerator
+	}
+
+	if theme := os.Getenv("THEME"); theme != "" {
+		cfg.Theme = theme
 	}
 
 	if storageType := os.Getenv("STORAGE_TYPE"); storageType != "" {
@@ -346,6 +355,10 @@ func NewConfig(configFile string) *Config {
 
 	if cfg.KeyGenerator == "" {
 		cfg.KeyGenerator = DefaultConfig.KeyGenerator
+	}
+
+	if cfg.Theme == "" {
+		cfg.Theme = DefaultConfig.Theme
 	}
 
 	if cfg.Storage.Type == "" {

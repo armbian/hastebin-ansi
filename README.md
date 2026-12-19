@@ -122,6 +122,7 @@ key_length: 10
 max_length: 4000000 # bytes
 key_generator: "phonetic" # phonetic or random
 key_space: "abcdefghijklmnopqrstuvwxyz"
+theme: "solarized" # solarized or classic
 
 storage:
   type: "file"
@@ -155,6 +156,7 @@ documents:
 | `key_generator` | `phonetic` or `random`. |
 | `key_space` | Character set used only by the `random` generator. |
 | `max_length` | Maximum accepted paste-body size in bytes. |
+| `theme` | Frontend theme: `solarized` (default, as on paste.armbian.com) or `classic` (the original ansi-hastebin look: black background, GitHub Dark highlighting, Fira Code font loaded from jsdelivr, hastebin logo). |
 | `expiration` | Default backend TTL in seconds. `0` disables it. |
 | `documents` | Permanent static documents loaded at startup. |
 
@@ -194,6 +196,7 @@ Most YAML values can be overridden with environment variables:
 HOST, PORT, KEY_LENGTH, MAX_LENGTH, STATIC_MAX_AGE
 RECOMPRESS_STATIC_ASSETS
 KEY_GENERATOR
+THEME
 STORAGE_TYPE, STORAGE_HOST, STORAGE_PORT, STORAGE_USERNAME,
 STORAGE_PASSWORD, STORAGE_DATABASE, STORAGE_BUCKET,
 STORAGE_AWS_REGION, STORAGE_FILE_PATH, STORAGE_COMPRESSION
