@@ -12,6 +12,7 @@ services:
       # - MAX_LENGTH=4000000 # bytes
       # - STATIC_MAX_AGE=3
       # - RECOMPRESS_STATIC_ASSETS=false
+      # - THEME=solarized # solarized or classic
 
       # Storage backends: file, redis, memcached, mongodb, postgres, s3.
       - STORAGE_TYPE=file

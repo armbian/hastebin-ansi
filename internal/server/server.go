@@ -92,6 +92,16 @@ func (s *Server) RegisterRoutes() {
 		w.WriteHeader(http.StatusOK)
 	})
 
+	// The configured theme is served as /theme.css; index.html links it after application.css.
+	themePath := static.ThemePath(s.config.Theme)
+	if themePath == "" {
+		log.Warn().Str("theme", s.config.Theme).Str("default", static.DefaultTheme).Msg("Unknown theme, using default")
+		themePath = static.ThemePath(static.DefaultTheme)
+	}
+	s.mux.Get("/theme.css", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, static.StaticFS, themePath)
+	})
+
 	// Register static files
 	fileServer := http.FileServer(http.FS(static.StaticFS))
 

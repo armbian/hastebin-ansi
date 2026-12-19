@@ -18,6 +18,15 @@ func TestNewConfig_DefaultValues(t *testing.T) {
 	require.Equal(t, "file", cfg.Storage.Type)
 	require.Equal(t, "data", cfg.Storage.FilePath)
 	require.Equal(t, "info", cfg.Logging.Level)
+	require.Equal(t, "solarized", cfg.Theme)
+}
+
+func TestNewConfig_ThemeFromEnv(t *testing.T) {
+	t.Setenv("THEME", "classic")
+
+	cfg := NewConfig("nonexistent.yaml")
+
+	require.Equal(t, "classic", cfg.Theme)
 }
 
 func TestNewConfig_OverrideWithEnvVars(t *testing.T) {
