@@ -22,7 +22,7 @@ Armbian Hastebin is a lightweight pastebin server written in Go with ANSI color 
 
 ## Built With
 
-- **Go** (`go.mod` module `github.com/armbian/ansi-hastebin`, targeting Go 1.27.4) — application code in `cmd/`, `handler/`, `config/`, and `internal/`
+- **Go** (`go.mod` module `github.com/armbian/ansi-hastebin`, targeting Go 1.27.5) — application code in `cmd/`, `handler/`, `config/`, and `internal/`
 - **HTTP router**: [`go-chi/chi`](https://github.com/go-chi/chi) with [`go-chi/httprate`](https://github.com/go-chi/httprate) for rate limiting
 - **Storage clients**: `redis/go-redis`, `bradfitz/gomemcache`, `mongo-driver`, `jackc/pgx`, `aws-sdk-go-v2` (S3)
 - **Compression**: `klauspost/compress` (gzip, zstd)
@@ -62,7 +62,7 @@ Static assets are embedded in the Go binary, so rebuild the image after changing
 
 ### Local development
 
-Go 1.27.4 or newer is required (per `go.mod`).
+Go 1.27.5 or newer is required (per `go.mod`).
 
 ```bash
 go run ./cmd --config config.yaml
