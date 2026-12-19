@@ -1,6 +1,6 @@
 /*
  * "classic" theme: the original ansi-hastebin look.
- * Black background, highlight.js GitHub Dark, Fira Code, hastebin logo.
+ * Black background, highlight.js GitHub Dark, Fira Code; keeps the Armbian logo.
  * Loaded after application.css; selected with `theme: classic` / THEME=classic.
  */
 
@@ -134,24 +134,4 @@ body pre.hljs {
 
 body pre.hljs code b {
     font-weight: 800;
-}
-
-#box1 a.logo,
-#box1 a.logo:visited {
-    background: url(logo.png) 0 0 / 126px auto no-repeat;
-    width: 126px;
-    height: 42px;
-}
-
-#box1 a.logo:hover {
-    background-position: 0 bottom;
-}
-
-@media (max-width: 720px) {
-    #box1 a.logo,
-    #box1 a.logo:visited {
-        background-size: 63px auto;
-        width: 63px;
-        height: 21px;
-    }
 }
